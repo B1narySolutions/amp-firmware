@@ -5,6 +5,7 @@ include make/models.mk
 TEST_BIN = build/tests/nam_processor_test
 CAB_TEST_BIN = build/tests/cab_filter_test
 CONTROLS_TEST_BIN = build/tests/output_controls_test
+BOARD_TEST_BIN = build/tests/board_test
 SOURCES = tests/nam_processor_test.cpp src/audio/nam_processor.cpp
 include make/warnings.mk
 FLAGS = -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer $(WARNINGS)
@@ -23,19 +24,21 @@ MISSING_MODELS = $(filter-out $(wildcard $(A2_MODELS)),$(A2_MODELS))
 
 .PHONY: test
 ifeq ($(MISSING_MODELS),)
-test: $(TEST_BIN) $(CAB_TEST_BIN) $(CONTROLS_TEST_BIN) build/tests/nam_audio_test $(DIGEST_TEST_BIN) test-a2
+test: $(TEST_BIN) $(CAB_TEST_BIN) $(CONTROLS_TEST_BIN) $(BOARD_TEST_BIN) build/tests/nam_audio_test $(DIGEST_TEST_BIN) test-a2
 	./$(TEST_BIN)
 	./$(CAB_TEST_BIN)
 	./$(CONTROLS_TEST_BIN)
+	./$(BOARD_TEST_BIN)
 	./build/tests/nam_audio_test $(A2_REFERENCES)
 	./$(DIGEST_TEST_BIN) $(ENGINE_DIGESTS)
 	python3 -B tests/test_convert_a2.py
 	python3 -B tests/test_check_patterns.py
 else
-test: $(TEST_BIN) $(CAB_TEST_BIN) $(CONTROLS_TEST_BIN)
+test: $(TEST_BIN) $(CAB_TEST_BIN) $(CONTROLS_TEST_BIN) $(BOARD_TEST_BIN)
 	./$(TEST_BIN)
 	./$(CAB_TEST_BIN)
 	./$(CONTROLS_TEST_BIN)
+	./$(BOARD_TEST_BIN)
 	python3 -B tests/test_check_patterns.py
 	@echo 'Skipped the A2-Lite, engine digest and converter tests; missing $(MISSING_MODELS).' >&2
 	@echo 'Run make download-models to enable them.' >&2
@@ -52,6 +55,10 @@ $(CAB_TEST_BIN): tests/cab_filter_test.cpp tests/audio_stimulus.h tests/allocati
 $(CONTROLS_TEST_BIN): tests/output_controls_test.cpp tests/audio_stimulus.h tests/allocation_guard.h src/audio/output_controls.cpp src/audio/output_controls.h src/audio/constexpr_math.h tests/Makefile
 	@mkdir -p $(@D)
 	$(CXX) $(FLAGS) $(INCLUDES) tests/output_controls_test.cpp src/audio/output_controls.cpp -o $@
+
+$(BOARD_TEST_BIN): tests/board_test.cpp tests/allocation_guard.h src/board/supply_gate.h src/board/debounce.h src/board/output_stage.h tests/Makefile
+	@mkdir -p $(@D)
+	$(CXX) $(FLAGS) $(INCLUDES) tests/board_test.cpp -o $@
 
 $(DIGEST_TEST_BIN): tests/engine_digest_test.cpp $(AUDIO_PATH_SOURCES) $(wildcard src/audio/*.h src/models/*.h) $(A2_HEADER) tests/Makefile
 	@mkdir -p $(@D)

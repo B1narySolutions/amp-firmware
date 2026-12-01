@@ -77,24 +77,35 @@ to switch models or bypass; no Enter is needed:
 | `4` | Fender '65 Princeton Reverb (edge of breakup) |
 | `5` | Randall Satan 50 |
 | `C` | Cabinet EQ on or off (each amp starts with it on, except the Princeton and Randall) |
+| `+` `-` | Volume up or down 3 dB (a connected touchscreen sets it again) |
 | `B` | Reboot into the Daisy bootloader for flashing |
 | `U` | Reboot into the STM32's own DFU (to replace or remove the bootloader) |
 | `G` `K` `O` `M` `H` `D` `R` `S` | Toggle an effect at the touchscreen's default settings, for bench tests without it: gate, compressor, drive (Tube Screamer), drive (Big Muff), chorus, delay, hall reverb, spring reverb |
 
-Audio runs at 48 kHz, with the left input processed and sent to both outputs.
-Switching models or toggling bypass or the cabinet briefly interrupts playback.
+Audio runs at 48 kHz. Input 1 (the guitar) goes through the amp and effects,
+input 2 (AUX) is mixed in after them with a fixed 18 dB of gain, and both
+outputs carry the mix: output 1 is the headphones and output 2 the speaker
+send. Switching models or toggling bypass or the cabinet fades out, makes the
+change and fades back in.
 
-On the Seed3 carrier board, the volume and tone knobs act on the output, in
-bypass too:
+This firmware is for the **rev 2 audio board** (`legacy/audio-board/rev2` in
+amp-hardware). The last firmware for rev 1, with its volume and tone knobs, is
+the tag `audio-board-rev1`. On rev 2 it also:
 
-| Knob | Daisy pin | Effect |
-| --- | --- | --- |
-| Volume (RV2) | 22 (ADC 0, `A0`) | Output level on an audio taper: half way is about -18 dB, fully down is silent. |
-| Tone (RV3) | 23 (ADC 1, `A1`) | 12 dB/octave low-pass whose corner sweeps from 400 Hz up to fully open, where the signal passes unchanged. |
+- **Plays only while +5V is up.** `5V_SENSE` must read above 2.35 V (+5V at
+  4.7 V) for 10 ms before audio starts, and audio stops when it falls below 2.2 V.
+  On USB alone both outputs stay silent, because the headphone amp has no
+  supply, and the console prints `+5V LOW: OUTPUTS SILENT`.
+- **Mutes the speaker while headphones are in.** The speaker fades out, then
+  `SPK_EN` goes low; unplugging does the reverse. The speaker send also runs
+  5 dB below the headphones' level, where the speaker amp starts to clip on
+  the battery.
+- **Resets if audio stops.** The STM32's watchdog (10 ms) is fed only from the
+  audio callback, so a hang silences both outputs.
 
-Both are linear 10k pots wired as dividers from 3V3_A, read continuously by
-the ADC. Changes glide with a 20 ms time constant, so turning a knob doesn't click. The
-input level knob (RV1) is analog and never reaches the firmware.
+Volume comes from the touchscreen. Without one it starts at full, and the `+`
+and `-` keys turn it. AUX level and battery voltage aren't on the touchscreen
+yet.
 
 The Twin, AC30 and JCM800 models capture the amps alone, which sounds harsh
 without a speaker. A fixed cabinet EQ after the model stands in for one: it
@@ -137,9 +148,9 @@ The firmware prints one status line per second:
 | `overruns` | Callbacks that exceeded the budget in the last second. Lines with overruns are marked `<-- OVERRUN`. |
 
 The header repeats every 20 lines, and `>>>` lines record model switches,
-bypass, and cabinet toggles. A `>>> volume 75%  tone 100%` line gives the raw
-knob readings (percent of full travel) at startup and after either knob moves
-by 2% or more, checked once a second. Bypass skips the model and the cabinet (only the knobs act on the input), so the
+bypass, and cabinet toggles. A `>>> +5V good (4950 mV)  headphones out` line
+gives the board's state at startup and when it changes, and repeats every
+second while +5V is too low to play. Bypass skips the model and the cabinet, so the
 load drops to a few microseconds; leaving bypass reloads the selected model.
 All five models share one architecture and cost the same.
 
