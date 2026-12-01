@@ -290,7 +290,7 @@ static void EnterBootloaderIfRequested() {
     // Fade out and announce the reboot. The callback must go on feeding the
     // watchdog, or it would reset back into this firmware first.
     PauseProcessing();
-    seed.PrintLine(">>> rebooting into DFU bootloader");
+    seed.PrintLine(">>> rebooting into the %s", stm_dfu_requested.load(std::memory_order_relaxed) ? "STM32 DFU" : "Daisy bootloader");
     seed.DelayMs(50); // Let the USB transfer finish before the reset.
     // Run by the Daisy bootloader: 'B' goes back to it and it waits for a new app (in QSPI); 'U'
     // goes to the STM32's own DFU, which can replace the bootloader itself (or restore a backup).
@@ -369,7 +369,13 @@ static void ReportProfile(AppState &state) {
 }
 #endif
 
-static void PrintHeader() { seed.PrintLine("--- NAM A2-Lite | %lu-sample blocks @ 48 kHz | budget %lu us/block | keys: 0=bypass 1=Twin65 2=AC30 3=JCM800 4=Princeton 5=Randall C=cab G=gate K=comp O=drive M=fuzz H=chorus D=delay R=hall S=spring B=DFU U=STM-DFU ---", static_cast<unsigned long>(NamAudio::kBlockSize), static_cast<unsigned long>(kBlockBudgetUs)); }
+// Several lines, because libDaisy cuts a print off at 128 bytes.
+static void PrintHeader() {
+    seed.PrintLine("--- NAM A2-Lite | %lu-sample blocks @ 48 kHz | budget %lu us/block", static_cast<unsigned long>(NamAudio::kBlockSize), static_cast<unsigned long>(kBlockBudgetUs));
+    seed.PrintLine("--- amps: 0=bypass 1=Twin65 2=AC30 3=JCM800 4=Princeton 5=Randall | C=cabinet EQ | + and - = volume");
+    seed.PrintLine("--- effects: G=gate K=compressor O=Tube Screamer M=Big Muff H=chorus D=delay R=hall reverb S=spring reverb");
+    seed.PrintLine("--- update: B=Daisy bootloader U=STM32 DFU");
+}
 
 // libDaisy's audio buffers are in RAM that startup doesn't clear, and the codec
 // plays them until the first callbacks fill them: noise at power-up, or the
@@ -453,7 +459,7 @@ static void ApplyPendingCabinetCommand() {
     PauseProcessing();
     audio.SetCabinet(enabled);
     ResumeProcessing();
-    seed.PrintLine(">>> cabinet %s", enabled ? "on" : "off");
+    seed.PrintLine(">>> cabinet EQ %s", enabled ? "on" : "off");
 }
 
 // Turns the volume for the '+' and '-' keys, 3 dB a press and never above full.
@@ -473,21 +479,32 @@ static void ApplyVolumeKeys() {
     seed.PrintLine(">>> volume %lu%%", static_cast<unsigned long>(gain * 100.0f + 0.5f));
 }
 
-// Prints the board's state at startup and when it changes, and every second
-// while +5V is too low to play. It stays off the status line, which is already
-// near libDaisy's 128-byte print limit.
+// Prints the supply and headphone jack state at startup and when either
+// changes, and the supply every second while +5V is too low to play.
 static void ReportBoard(AppState &state) {
     const bool supply = supply_good.load(std::memory_order_relaxed);
     const bool headphones = headphones_in.load(std::memory_order_relaxed);
-    if (state.board_reported && supply && state.reported_supply && headphones == state.reported_headphones)
-        return;
+    const bool supply_changed = !state.board_reported || supply != state.reported_supply;
+    const bool headphones_changed = headphones != state.reported_headphones;
 
-    // Remember what was printed and print it.
+    // Remember what is about to be printed.
     state.board_reported = true;
     state.reported_supply = supply;
     state.reported_headphones = headphones;
+
+    // While +5V is low nothing plays, whatever is plugged in.
     const float volts = seed.adc.GetFloat(0) * rev2::kAdcReferenceVolts * rev2::kSupplyPerSense;
-    seed.PrintLine(">>> +5V %s (%lu mV)  headphones %s", supply ? "good" : "LOW: OUTPUTS SILENT", static_cast<unsigned long>(volts * 1000.0f + 0.5f), headphones ? "in, speaker muted" : "out");
+    const auto millivolts = static_cast<unsigned long>(volts * 1000.0f + 0.5f);
+    if (!supply) {
+        seed.PrintLine(">>> +5V LOW (%lu mV): headphone and speaker outputs muted", millivolts);
+        return;
+    }
+
+    // Say where the sound goes whenever that may have changed.
+    if (supply_changed)
+        seed.PrintLine(">>> +5V good (%lu mV)", millivolts);
+    if (supply_changed || headphones_changed)
+        seed.PrintLine(headphones ? ">>> headphones plugged in (J4): speaker output (J5) muted" : ">>> no headphones plugged in (J4): speaker output (J5) on");
 }
 
 static void ReportStatus(AppState &state) {
@@ -522,7 +539,9 @@ static void ReportStatus(AppState &state) {
     // Print the status line.
     const char *mode = bypass ? "bypass" : (state.model_ready ? "active" : "failed");
     const char *cabinet = !active ? "-" : audio.CabinetEnabled() ? "on" : "off";
-    seed.PrintLine("[%-6s %-22s]  cab %-3s  avg %3lu%% (%4lu us)  peak %3lu%% (%4lu us)  headroom %5ld us  blocks %4lu  overruns %lu%s", mode, active ? (state.uploaded ? "SD profile" : AmpName(state.selected_amp)) : "-", cabinet, static_cast<unsigned long>(avg_pct), static_cast<unsigned long>(avg_us), static_cast<unsigned long>(peak_pct), static_cast<unsigned long>(max_us), static_cast<long>(headroom_us), static_cast<unsigned long>(callbacks), static_cast<unsigned long>(overrun_count), overrun_count ? "  <-- OVERRUN" : "");
+    seed.PrintLine("[%-6s %-18s]  cab %-3s  avg %3lu%% (%4lu us)  peak %3lu%% (%4lu us)  headroom %5ld us  blocks %4lu  overruns %lu", mode, active ? (state.uploaded ? "SD profile" : AmpName(state.selected_amp)) : "-", cabinet, static_cast<unsigned long>(avg_pct), static_cast<unsigned long>(avg_us), static_cast<unsigned long>(peak_pct), static_cast<unsigned long>(max_us), static_cast<long>(headroom_us), static_cast<unsigned long>(callbacks), static_cast<unsigned long>(overrun_count));
+    if (overrun_count)
+        seed.PrintLine(">>> OVERRUN: %lu audio blocks took longer than %lu us", static_cast<unsigned long>(overrun_count), static_cast<unsigned long>(kBlockBudgetUs));
     ReportBoard(state);
 
     // An allocation in the callback is a bug; hwtest fails a run that shows one.
@@ -675,7 +694,7 @@ static void ApplyFxKey() {
         rig.SetFx(k.fx, on, k.model);
         for (int i = 0; i < fx::kMaxKnobs; ++i)
             rig.SetParam(static_cast<uint16_t>(k.fx << 8 | i), k.knobs[i]);
-        seed.PrintLine(">>> %s %s", k.name, on ? "on" : "off");
+        seed.PrintLine(">>> effect: %s %s", k.name, on ? "on" : "off");
     }
 }
 
@@ -815,7 +834,7 @@ static void StartAudioAndWatchdog() {
     const uint32_t start_ms = daisy::System::GetNow();
     while (audio_callbacks.load(std::memory_order_relaxed) == 0) {
         if (daisy::System::GetNow() - start_ms > 100) {
-            seed.PrintLine("ERROR: the audio callback isn't running");
+            seed.PrintLine("ERROR: the audio callback isn't running, so there is no sound");
             return;
         }
     }

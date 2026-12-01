@@ -95,7 +95,7 @@ the tag `audio-board-rev1`. On rev 2 it also:
 - **Plays only while +5V is up.** `5V_SENSE` must read above 2.35 V (+5V at
   4.7 V) for 10 ms before audio starts, and audio stops when it falls below 2.2 V.
   On USB alone both outputs stay silent, because the headphone amp has no
-  supply, and the console prints `+5V LOW: OUTPUTS SILENT`.
+  supply, and the console prints `>>> +5V LOW`.
 - **Mutes the speaker while headphones are in.** The speaker fades out, then
   `SPK_EN` goes low; unplugging does the reverse. The speaker send also runs
   5 dB below the headphones' level, where the speaker amp starts to clip on
@@ -131,10 +131,13 @@ Exit the monitor with **Ctrl-A**, then **K**, then **Y**.
 The firmware prints one status line per second:
 
 ```
---- NAM A2-Lite | 48-sample blocks @ 48 kHz | budget 1000 us/block | keys: 0=bypass 1=Twin65 2=AC30 3=JCM800 4=Princeton 5=Randall C=cab G=gate K=comp O=drive M=fuzz H=chorus D=delay R=hall S=spring B=DFU U=STM-DFU ---
-[active Fender Twin65          ]  cab on   avg  55% ( 552 us)  peak  56% ( 562 us)  headroom   438 us  blocks 1000  overruns 0
+--- NAM A2-Lite | 48-sample blocks @ 48 kHz | budget 1000 us/block
+--- amps: 0=bypass 1=Twin65 2=AC30 3=JCM800 4=Princeton 5=Randall | C=cabinet EQ | + and - = volume
+--- effects: G=gate K=compressor O=Tube Screamer M=Big Muff H=chorus D=delay R=hall reverb S=spring reverb
+--- update: B=Daisy bootloader U=STM32 DFU
+[active Fender Twin65      ]  cab on   avg  55% ( 552 us)  peak  56% ( 562 us)  headroom   438 us  blocks 1000  overruns 0
 >>> bypass
-[bypass -                      ]  cab -    avg   0% (   3 us)  peak   0% (   3 us)  headroom   997 us  blocks 1000  overruns 0
+[bypass -                 ]  cab -    avg   0% (   3 us)  peak   0% (   3 us)  headroom   997 us  blocks 1000  overruns 0
 ```
 
 | Field | Meaning |
@@ -145,12 +148,22 @@ The firmware prints one status line per second:
 | `peak` | Longest single callback over the last second. |
 | `headroom` | Budget minus peak: how much slower the callback could get before an overrun. Negative means an overrun happened. |
 | `blocks` | Callbacks in the last second (1000 at 48 samples per block and 48 kHz). |
-| `overruns` | Callbacks that exceeded the budget in the last second. Lines with overruns are marked `<-- OVERRUN`. |
+| `overruns` | Callbacks that exceeded the budget in the last second. A `>>> OVERRUN` line follows when there were any. |
 
 The header repeats every 20 lines, and `>>>` lines record model switches,
-bypass, and cabinet toggles. A `>>> +5V good (4950 mV)  headphones out` line
-gives the board's state at startup and when it changes, and repeats every
-second while +5V is too low to play. Bypass skips the model and the cabinet, so the
+bypass, and cabinet toggles. Two more give the board's state at startup and
+when it changes:
+
+```
+>>> +5V good (4950 mV)
+>>> no headphones plugged in (J4): speaker output (J5) on
+```
+
+With headphones in, the second reads `headphones plugged in (J4): speaker output
+(J5) muted`. While +5V is too low to play, `>>> +5V LOW` repeats every second
+instead.
+
+Bypass skips the model and the cabinet, so the
 load drops to a few microseconds; leaving bypass reloads the selected model.
 All five models share one architecture and cost the same.
 
