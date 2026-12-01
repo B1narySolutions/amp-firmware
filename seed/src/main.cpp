@@ -1,4 +1,9 @@
 #include "audio/nam_audio.h"
+#include "board/debounce.h"
+#include "board/output_stage.h"
+#include "board/rev2.h"
+#include "board/supply_gate.h"
+#include "board/watchdog.h"
 #include "daisy_seed.h"
 #include "effects.h"
 #include "models/a2_lite.h"
@@ -22,14 +27,16 @@ static std::atomic<uint32_t> overruns{0};
 static std::atomic<uint32_t> requested_amp{1};
 static std::atomic<bool> cabinet_toggle_requested{false};
 static std::atomic<bool> bootloader_requested{false};
+// '+' and '-' presses waiting, as a signed count of 3 dB steps.
+static std::atomic<int32_t> volume_steps{0};
 static_assert(ATOMIC_INT_LOCK_FREE == 2, "Audio counters must be lock-free");
-// Only changed while audio is stopped.
+// Only changed while processing is paused.
 static bool bypass = false;
 
 // The touchscreen link: the ESP32 touchscreen selects the amp, bypass and master
 // volume/mute over USART1, and gets the DSP load and IN/OUT peaks back. The protocol and its
 // receiver are ../touchscreen/firmware/main/seed_link_proto/ (its docs/SEED_LINK_PROTOCOL.md).
-// Without a touchscreen the master gain stays exactly 1, so the amp sounds as it would without the link.
+// Without a touchscreen the master gain starts at exactly 1, and the '+' and '-' keys turn it.
 static std::atomic<float> master_target{1.0f};
 static float master_gain = 1.0f; // Audio callback only.
 static std::atomic<float> in_peak{0.0f};
@@ -37,7 +44,7 @@ static std::atomic<float> out_peak{0.0f};
 static std::atomic<uint32_t> clip_count{0};
 static_assert(std::atomic<float>::is_always_lock_free, "Audio atomics must be lock-free");
 
-// USART1 on D13/D14, received by DMA. 230400 baud: Rocco's amp board puts 10k in series with TX and
+// USART1 (rev2.h), received by DMA. 230400 baud: Rocco's amp board puts 10k in series with TX and
 // RX (R8, R9), which with about 60 pF is fine to 230400 and not faster (amp-board DESIGN.md). The
 // touchscreen's CONFIG_SEED_LINK_BAUD must match.
 static constexpr uint32_t kLinkBaud = 230400;
@@ -50,11 +57,11 @@ static std::atomic<uint32_t> ring_head{0};
 static std::atomic<uint32_t> ring_tail{0};
 static slp_receiver_t link_rx;
 static slp_rx_config_t link_cfg;   // kept so SendTelemetry can restart the handshake
-static uint32_t link_rx_bytes = 0; // bytes received since boot, for the console while the link is down
+static uint32_t link_rx_bytes = 0; // bytes received since boot, to notice bytes arriving while the link is down
 
 // SD amp profiles uploaded by the touchscreen: the receiver writes and CRC-checks into the
 // staging buffer; a selected one is copied out at once (the next upload may overwrite staging),
-// and into the running buffer only while audio is stopped (A2Lite keeps pointers into it).
+// and into the running buffer only while processing is paused (A2Lite keeps pointers into it).
 static uint8_t upload_staging[A2Lite::kWeights * sizeof(float)];
 static float upload_pending[A2Lite::kWeights];
 static float upload_running[A2Lite::kWeights];
@@ -110,9 +117,30 @@ void *operator new(std::size_t size) {
 }
 void operator delete(void *p) noexcept { std::free(p); }
 void operator delete(void *p, std::size_t) noexcept { std::free(p); }
-// ADC channels for the carrier board's pots: volume (RV2) on Daisy pin 22
-// (A0) and tone (RV3) on pin 23 (A1).
-enum Knob : uint8_t { kVolumeKnob, kToneKnob, kKnobCount };
+
+// The rev 2 audio board's controls, all run from the audio callback: the
+// 5V_SENSE gate, headphone detect, and the two outputs with their fades.
+// Headphones count as in until HP_DETECT has read high for 20 blocks (20 ms),
+// so the speaker never blips at power-up with headphones plugged in.
+static daisy::GPIO headphone_pin;
+static daisy::GPIO speaker_pin;
+static SupplyGate supply_gate;
+static Debounce headphone_detect(20, true);
+static OutputStage output_stage;
+static std::atomic<bool> supply_good{false};
+static std::atomic<bool> headphones_in{true};
+// Set once the watchdog is configured; the callback feeds it from then on.
+static std::atomic<bool> watchdog_running{false};
+
+// Model and cabinet changes run while the callback skips the audio chain. The
+// callback keeps running, because only it feeds the watchdog: the main loop
+// asks, the callback fades out and then says it has stopped processing.
+static std::atomic<bool> pause_requested{false};
+static std::atomic<bool> processing_paused{false};
+
+// AUX arrives about 22 dB down. With 18 dB back, the loudest source planned
+// for (2 Vrms) just reaches full scale. 10^(18/20).
+static constexpr float kAuxGain = 7.943282f;
 static uint32_t ticks_per_us = 1; // Set in InitHardware after clocks are configured.
 // Wall-clock time one audio block covers; the callback must finish within it.
 static constexpr uint32_t kBlockBudgetUs = static_cast<uint32_t>(NamAudio::kBlockSize * 1000000.0 / NamAudio::kSampleRate);
@@ -137,25 +165,37 @@ static void RaisePeak(std::atomic<float> &peak, float value) {
     }
 }
 
-// Ramp to the touchscreen's master gain across the block (no clicks; mute reaches silence
-// within one block) and record peaks for its meters. At gain 1 the samples are unchanged.
-static void ApplyMasterAndMeasure(const float *in, float *out_left, float *out_right, size_t frame_count) {
+// Ramp to the master gain across the block (no clicks; mute reaches silence
+// within one block) and record peaks for the meters. At gain 1 the samples are unchanged.
+static void ApplyMasterAndMeasure(const float *in, float *out, size_t frame_count) {
     const float target = tuner_mute.load(std::memory_order_relaxed) ? 0.0f : master_target.load(std::memory_order_relaxed);
     const float step = (target - master_gain) / static_cast<float>(frame_count);
     float in_max = 0.0f;
     float out_max = 0.0f;
     for (size_t i = 0; i < frame_count; ++i) {
         master_gain += step;
-        out_left[i] *= master_gain;
-        out_right[i] *= master_gain;
+        out[i] *= master_gain;
         in_max = std::max(in_max, std::fabs(in[i]));
-        out_max = std::max(out_max, std::fabs(out_left[i]));
+        out_max = std::max(out_max, std::fabs(out[i]));
     }
     master_gain = target;
     if (out_max >= 1.0f)
         clip_count.fetch_add(1, std::memory_order_relaxed);
     RaisePeak(in_peak, in_max);
     RaisePeak(out_peak, out_max);
+}
+
+// The guitar through the pedals, the amp and the effects after it, with AUX
+// mixed in last so backing tracks stay out of the amp and the effects.
+static void ProcessChain(const float *guitar, const float *aux, float *mix, float *scratch, size_t n) {
+    // The amp reads a copy, so the input stays as it came for the IN meter.
+    float pre[NamAudio::kBlockSize];
+    std::copy(guitar, guitar + n, pre);
+    rig.ProcessPre(pre, n);
+    audio.Process(pre, mix, scratch, n, bypass);
+    rig.ProcessPost(mix, n);
+    for (size_t i = 0; i < n; ++i)
+        mix[i] += aux[i] * kAuxGain;
 }
 
 void AudioCallback(daisy::AudioHandle::InputBuffer input_channels, daisy::AudioHandle::OutputBuffer output_channels, size_t frame_count) {
@@ -165,21 +205,36 @@ void AudioCallback(daisy::AudioHandle::InputBuffer input_channels, daisy::AudioH
     const uint32_t start_tick = daisy::System::GetTick();
     in_audio_callback.store(true, std::memory_order_relaxed);
 
-    // Pass on the latest knob readings, which the ADC's DMA keeps current.
-    audio.SetKnobs(seed.adc.GetFloat(kVolumeKnob), seed.adc.GetFloat(kToneKnob));
+    // Only here: if this callback stops, the watchdog resets the board, which
+    // silences both outputs.
+    if (watchdog_running.load(std::memory_order_acquire))
+        watchdog::Feed();
 
-    // Left input in, through the pedals, the amp and the effects after it, same signal out on
-    // both channels. The amp reads a copy, so the input stays as it came for the IN meter.
-    float pre[NamAudio::kBlockSize];
+    // The board: whether +5V is up, and whether headphones are in.
+    const bool powered = supply_gate.Update(seed.adc.GetFloat(0) * rev2::kAdcReferenceVolts);
+    const bool headphones = headphone_detect.Update(!headphone_pin.Read());
+    supply_good.store(powered, std::memory_order_relaxed);
+    headphones_in.store(headphones, std::memory_order_relaxed);
+
+    // Once a requested pause has faded out, leave the model and effects alone.
+    const bool pause = pause_requested.load(std::memory_order_acquire);
+    const bool paused = pause && output_stage.Silent();
+    processing_paused.store(paused, std::memory_order_release);
+
+    // Input 1 is the guitar and input 2 AUX. The chain runs into output 1's
+    // buffer, and output 2's is its scratch.
     const size_t n = frame_count < NamAudio::kBlockSize ? frame_count : NamAudio::kBlockSize;
-    std::copy(input_channels[0], input_channels[0] + n, pre);
     if (tuner_feed.load(std::memory_order_relaxed))
         tuner_detector.Push(input_channels[0], n); // the guitar as it comes in, before any effect
-    rig.ProcessPre(pre, n);
-    audio.Process(pre, output_channels[0], output_channels[1], n, bypass);
-    rig.ProcessPost(output_channels[0], n);
-    std::copy(output_channels[0], output_channels[0] + n, output_channels[1]);
-    ApplyMasterAndMeasure(input_channels[0], output_channels[0], output_channels[1], frame_count);
+    if (paused)
+        std::fill(output_channels[0], output_channels[0] + frame_count, 0.0f);
+    else
+        ProcessChain(input_channels[0], input_channels[1], output_channels[0], output_channels[1], n);
+    ApplyMasterAndMeasure(input_channels[0], output_channels[0], frame_count);
+
+    // Headphones on output 1, the speaker on output 2.
+    output_stage.Process(output_channels[0], output_channels[0], output_channels[1], frame_count, powered, headphones, !pause);
+    speaker_pin.Write(output_stage.SpeakerEnabled());
 
     // Record how long the block took.
     in_audio_callback.store(false, std::memory_order_relaxed);
@@ -192,7 +247,7 @@ void AudioCallback(daisy::AudioHandle::InputBuffer input_channels, daisy::AudioH
 void OnUsbReceive(uint8_t *data, uint32_t *byte_count) {
     // '0'-'5' select bypass or an amp; 'C' toggles the cabinet; 'B' asks for
     // the Daisy bootloader and 'U' for the STM32's own DFU; the effect keys
-    // toggle an effect (ApplyFxKey).
+    // toggle an effect (ApplyFxKey); '+' and '-' turn the volume.
     for (uint32_t i = 0; i < *byte_count; ++i) {
         if (data[i] >= '0' && data[i] <= '5')
             requested_amp.store(data[i] - '0', std::memory_order_relaxed);
@@ -203,10 +258,27 @@ void OnUsbReceive(uint8_t *data, uint32_t *byte_count) {
         else if (data[i] == 'U') {
             stm_dfu_requested.store(true, std::memory_order_relaxed);
             bootloader_requested.store(true, std::memory_order_relaxed);
-        } else if (data[i] && strchr("DRSGKOMHdrsgkomh", data[i]))
+        } else if (data[i] == '+' || data[i] == '=')
+            volume_steps.fetch_add(1, std::memory_order_relaxed);
+        else if (data[i] == '-')
+            volume_steps.fetch_sub(1, std::memory_order_relaxed);
+        else if (data[i] && strchr("DRSGKOMHdrsgkomh", data[i]))
             fx_key.store(static_cast<char>(data[i] & ~0x20), std::memory_order_relaxed);
     }
 }
+
+// Fades out and waits until the callback leaves the model and effects alone.
+// Audio itself keeps running, because stopping it would let the watchdog reset
+// the board during the change. Without a running callback the wait gives up,
+// and there is nothing to race with.
+static void PauseProcessing() {
+    pause_requested.store(true, std::memory_order_release);
+    const uint32_t start_ms = daisy::System::GetNow();
+    while (!processing_paused.load(std::memory_order_acquire) && daisy::System::GetNow() - start_ms < 200) {
+    }
+}
+
+static void ResumeProcessing() { pause_requested.store(false, std::memory_order_release); }
 
 // Sent by scripts/flash_boot.sh so make upload works without the BOOT and
 // RESET buttons. Resets into the Daisy bootloader, which waits for a new app,
@@ -215,8 +287,9 @@ static void EnterBootloaderIfRequested() {
     if (!bootloader_requested.load(std::memory_order_relaxed))
         return;
 
-    // Stop audio and announce the reboot.
-    seed.StopAudio();
+    // Fade out and announce the reboot. The callback must go on feeding the
+    // watchdog, or it would reset back into this firmware first.
+    PauseProcessing();
     seed.PrintLine(">>> rebooting into DFU bootloader");
     seed.DelayMs(50); // Let the USB transfer finish before the reset.
     // Run by the Daisy bootloader: 'B' goes back to it and it waits for a new app (in QSPI); 'U'
@@ -231,8 +304,9 @@ struct AppState {
     uint32_t last_report_ms = 0;
     bool led_on = false;
     uint32_t report_count = 0;
-    bool knobs_reported = false;
-    uint32_t reported_knob_percent[kKnobCount] = {};
+    bool board_reported = false;
+    bool reported_supply = false;
+    bool reported_headphones = false;
     // An SD profile uploaded by the touchscreen is running (its CRC32), rather than a built-in.
     bool uploaded = false;
     uint32_t uploaded_hash = 0;
@@ -297,19 +371,37 @@ static void ReportProfile(AppState &state) {
 
 static void PrintHeader() { seed.PrintLine("--- NAM A2-Lite | %lu-sample blocks @ 48 kHz | budget %lu us/block | keys: 0=bypass 1=Twin65 2=AC30 3=JCM800 4=Princeton 5=Randall C=cab G=gate K=comp O=drive M=fuzz H=chorus D=delay R=hall S=spring B=DFU U=STM-DFU ---", static_cast<unsigned long>(NamAudio::kBlockSize), static_cast<unsigned long>(kBlockBudgetUs)); }
 
+// libDaisy's audio buffers are in RAM that startup doesn't clear, and the codec
+// plays them until the first callbacks fill them: noise at power-up, or the
+// last sound again after a watchdog reset. Start from silence instead.
+extern "C" uint32_t _ssram1_bss[];
+extern "C" uint32_t _esram1_bss[];
+static void ClearDmaBuffers() {
+    for (volatile uint32_t *word = _ssram1_bss; word < _esram1_bss; ++word)
+        *word = 0;
+}
+
 static void InitHardware() {
     seed.Init(true); // 480 MHz boost; the model needs the headroom.
     ticks_per_us = daisy::System::GetTickFreq() / 1000000;
+    ClearDmaBuffers();
+
+    // The speaker stays muted until the callback enables it. HP_DETECT's switch
+    // only pulls low, so it needs the pull-up.
+    speaker_pin.Init(rev2::kSpeakerEnable, daisy::GPIO::Mode::OUTPUT);
+    speaker_pin.Write(false);
+    headphone_pin.Init(rev2::kHeadphoneDetect, daisy::GPIO::Mode::INPUT, daisy::GPIO::Pull::PULLUP);
 
     // Audio format: 48 kHz, 48-sample blocks.
     seed.SetAudioSampleRate(daisy::SaiHandle::Config::SampleRate::SAI_48KHZ);
     seed.SetAudioBlockSize(NamAudio::kBlockSize);
 
-    // Read the volume and tone pots continuously in the background.
-    daisy::AdcChannelConfig knobs[kKnobCount];
-    knobs[kVolumeKnob].InitSingle(daisy::seed::A0);
-    knobs[kToneKnob].InitSingle(daisy::seed::A1);
-    seed.adc.Init(knobs, kKnobCount);
+    // Read 5V_SENSE continuously in the background: the slowest sampling, for
+    // its 50k source, and little enough oversampling that the reading is new
+    // every audio block (libDaisy's default would take 2 ms or more).
+    daisy::AdcChannelConfig supply;
+    supply.InitSingle(rev2::kSupplySense, daisy::AdcChannelConfig::SPEED_810CYCLES_5);
+    seed.adc.Init(&supply, 1, daisy::AdcHandle::OVS_4);
     seed.adc.Start();
 
     // Serial logging without waiting for a host to connect.
@@ -328,9 +420,9 @@ static void ApplyPendingAmpCommand(AppState &state) {
     if (command == state.current_command)
         return;
 
-    // Stop DMA before changing the model or its state. Construction and
-    // prewarming may allocate and take longer than an audio block.
-    seed.StopAudio();
+    // Pause processing before changing the model or its state. Construction
+    // and prewarming may allocate and take longer than an audio block.
+    PauseProcessing();
 
     // Command 0 is bypass; anything else loads that amp.
     bypass = command == 0;
@@ -342,7 +434,7 @@ static void ApplyPendingAmpCommand(AppState &state) {
     state.current_command = command;
 
     // Resume audio and report the result.
-    seed.StartAudio(AudioCallback);
+    ResumeProcessing();
     if (bypass)
         seed.PrintLine(">>> bypass");
     else
@@ -356,37 +448,46 @@ static void ApplyPendingCabinetCommand() {
     if (!cabinet_toggle_requested.exchange(false, std::memory_order_relaxed))
         return;
 
-    // Stop DMA so the callback never sees the filter mid-reset.
+    // Pause processing so the callback never sees the filter mid-reset.
     const bool enabled = !audio.CabinetEnabled();
-    seed.StopAudio();
+    PauseProcessing();
     audio.SetCabinet(enabled);
-    seed.StartAudio(AudioCallback);
+    ResumeProcessing();
     seed.PrintLine(">>> cabinet %s", enabled ? "on" : "off");
 }
 
-// Prints the knob readings at startup and whenever either has moved by 2%
-// or more since last printed. They stay off the status line, which is
-// already near libDaisy's 128-byte print limit.
-static void ReportKnobs(AppState &state) {
-    // Read both knobs as a percentage of full travel.
-    uint32_t percent[kKnobCount];
-    for (int knob = 0; knob < kKnobCount; ++knob)
-        percent[knob] = static_cast<uint32_t>(seed.adc.GetFloat(knob) * 100.0f + 0.5f);
+// Turns the volume for the '+' and '-' keys, 3 dB a press and never above full.
+// A connected touchscreen sets it again every 5 s.
+static void ApplyVolumeKeys() {
+    const int32_t steps = volume_steps.exchange(0, std::memory_order_relaxed);
+    if (steps == 0)
+        return;
 
-    // Stay quiet unless one has moved further than ADC noise would take it.
-    bool moved = !state.knobs_reported;
-    for (int knob = 0; knob < kKnobCount; ++knob) {
-        const uint32_t previous = state.reported_knob_percent[knob];
-        moved = moved || percent[knob] >= previous + 2 || previous >= percent[knob] + 2;
-    }
-    if (!moved)
+    // 10^(3/20), once per press. A muted touchscreen stays muted.
+    float gain = master_target.load(std::memory_order_relaxed);
+    for (int32_t i = 0; i < std::abs(steps); ++i)
+        gain = steps > 0 ? gain * 1.412538f : gain / 1.412538f;
+    if (gain > 0.0f)
+        gain = std::clamp(gain, 0.001f, 1.0f);
+    master_target.store(gain, std::memory_order_relaxed);
+    seed.PrintLine(">>> volume %lu%%", static_cast<unsigned long>(gain * 100.0f + 0.5f));
+}
+
+// Prints the board's state at startup and when it changes, and every second
+// while +5V is too low to play. It stays off the status line, which is already
+// near libDaisy's 128-byte print limit.
+static void ReportBoard(AppState &state) {
+    const bool supply = supply_good.load(std::memory_order_relaxed);
+    const bool headphones = headphones_in.load(std::memory_order_relaxed);
+    if (state.board_reported && supply && state.reported_supply && headphones == state.reported_headphones)
         return;
 
     // Remember what was printed and print it.
-    state.knobs_reported = true;
-    for (int knob = 0; knob < kKnobCount; ++knob)
-        state.reported_knob_percent[knob] = percent[knob];
-    seed.PrintLine(">>> volume %lu%%  tone %lu%%", static_cast<unsigned long>(percent[kVolumeKnob]), static_cast<unsigned long>(percent[kToneKnob]));
+    state.board_reported = true;
+    state.reported_supply = supply;
+    state.reported_headphones = headphones;
+    const float volts = seed.adc.GetFloat(0) * rev2::kAdcReferenceVolts * rev2::kSupplyPerSense;
+    seed.PrintLine(">>> +5V %s (%lu mV)  headphones %s", supply ? "good" : "LOW: OUTPUTS SILENT", static_cast<unsigned long>(volts * 1000.0f + 0.5f), headphones ? "in, speaker muted" : "out");
 }
 
 static void ReportStatus(AppState &state) {
@@ -422,7 +523,7 @@ static void ReportStatus(AppState &state) {
     const char *mode = bypass ? "bypass" : (state.model_ready ? "active" : "failed");
     const char *cabinet = !active ? "-" : audio.CabinetEnabled() ? "on" : "off";
     seed.PrintLine("[%-6s %-22s]  cab %-3s  avg %3lu%% (%4lu us)  peak %3lu%% (%4lu us)  headroom %5ld us  blocks %4lu  overruns %lu%s", mode, active ? (state.uploaded ? "SD profile" : AmpName(state.selected_amp)) : "-", cabinet, static_cast<unsigned long>(avg_pct), static_cast<unsigned long>(avg_us), static_cast<unsigned long>(peak_pct), static_cast<unsigned long>(max_us), static_cast<long>(headroom_us), static_cast<unsigned long>(callbacks), static_cast<unsigned long>(overrun_count), overrun_count ? "  <-- OVERRUN" : "");
-    ReportKnobs(state);
+    ReportBoard(state);
 
     // An allocation in the callback is a bug; hwtest fails a run that shows one.
     if (const uint32_t allocations = callback_allocations.exchange(0))
@@ -444,8 +545,8 @@ static void ApplyPendingUpload(AppState &state) {
     if (state.uploaded && state.uploaded_hash == upload_requested_hash && !bypass && state.model_ready)
         return;
 
-    // Stop DMA, swap the weights the engine reads, and build the model on them.
-    seed.StopAudio();
+    // Pause, swap the weights the engine reads, and build the model on them.
+    PauseProcessing();
     memcpy(upload_running, upload_pending, sizeof(upload_running));
     bypass = false;
     state.model_ready = audio.LoadUploadedModel(upload_running);
@@ -455,7 +556,7 @@ static void ApplyPendingUpload(AppState &state) {
     requested_amp.store(kUploadedCommand, std::memory_order_relaxed);
 
     // Resume audio and report the result.
-    seed.StartAudio(AudioCallback);
+    ResumeProcessing();
     seed.PrintLine(">>> SD profile %08lx %s", static_cast<unsigned long>(state.uploaded_hash), state.model_ready ? "loaded" : "FAILED to load");
 }
 
@@ -584,8 +685,8 @@ static void InitLink() {
     uart.periph = daisy::UartHandler::Config::Peripheral::USART_1;
     uart.mode = daisy::UartHandler::Config::Mode::TX_RX;
     uart.baudrate = kLinkBaud;
-    uart.pin_config.tx = daisy::seed::D13;
-    uart.pin_config.rx = daisy::seed::D14;
+    uart.pin_config.tx = rev2::kDisplayTx;
+    uart.pin_config.rx = rev2::kDisplayRx;
     link_uart.Init(uart);
     StartLinkListening();
 
@@ -663,11 +764,6 @@ static void SendTelemetry(AppState &state) {
     const uint32_t now_ms = daisy::System::GetNow();
     if (now_ms - state.last_status_ms >= 500) {
         state.last_status_ms = now_ms;
-        // While the link is down, say once a second what arrives on RX: no bytes is a wiring
-        // problem, bytes with decode errors a signal or baud problem.
-        if (!slp_rx_link_up(&link_rx) && state.report_count % 2 == 0)
-            seed.PrintLine("link down: %lu bytes received, %lu decode errors", static_cast<unsigned long>(link_rx_bytes), static_cast<unsigned long>(slp_decoder_errors(&link_rx.dec)));
-
         // Frames arriving but no link for 3 s: the touchscreen already knows this boot and sent
         // its one HELLO reply when it couldn't arrive (say, a cable connected one wire at a
         // time), so it won't send another. A new boot_id makes it answer and resend everything,
@@ -713,18 +809,30 @@ static void SendTelemetry(AppState &state) {
     }
 }
 
+// Starts audio, then the watchdog once the callback runs to feed it.
+static void StartAudioAndWatchdog() {
+    seed.StartAudio(AudioCallback);
+    const uint32_t start_ms = daisy::System::GetNow();
+    while (audio_callbacks.load(std::memory_order_relaxed) == 0) {
+        if (daisy::System::GetNow() - start_ms > 100) {
+            seed.PrintLine("ERROR: the audio callback isn't running");
+            return;
+        }
+    }
+    watchdog::Start();
+    watchdog_running.store(true, std::memory_order_release);
+}
+
 int main() {
     InitHardware();
     rig.Init(delay_mem, reverb_mem, chorus_mem); // the SDRAM is up after seed.Init()
     tuner_detector.SetSampleRate(kSeedAudioRate);
     InitLink();
 
-    // Load the default amp, start from where the knobs are, and start audio.
+    // Load the default amp and start audio.
     AppState state;
     state.model_ready = audio.LoadAmpModel(state.selected_amp);
-    audio.SetKnobs(seed.adc.GetFloat(kVolumeKnob), seed.adc.GetFloat(kToneKnob));
-    audio.ResetKnobs();
-    seed.StartAudio(AudioCallback);
+    StartAudioAndWatchdog();
     state.last_report_ms = daisy::System::GetNow();
 
     // Audio runs in the callback; this loop handles commands and reporting.
@@ -732,6 +840,7 @@ int main() {
         EnterBootloaderIfRequested();
         ApplyPendingAmpCommand(state);
         ApplyPendingCabinetCommand();
+        ApplyVolumeKeys();
         ApplyFxKey();
         StopTunerIfAbandoned();
         PollLink();

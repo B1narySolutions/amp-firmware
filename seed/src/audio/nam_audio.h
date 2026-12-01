@@ -15,25 +15,26 @@ class NamAudio {
     static_assert(CabFilter::kSampleRate == kSampleRate, "The cabinet is designed for one sample rate");
     static_assert(OutputControls::kSampleRate == kSampleRate, "The tone filter is designed for one sample rate");
 
-    // Call with audio stopped. Failure leaves the path in bypass.
+    // Call while Process isn't running. Failure leaves the path in bypass.
     bool LoadAmpModel(AmpId amp = AmpId::Fender);
-    // Call with audio stopped. Loads an A2-Lite model uploaded from the touchscreen (weights in
+    // Call while Process isn't running. Loads an A2-Lite model uploaded from the touchscreen (weights in
     // the engine's packed order, as LoadAmpModel's embedded ones); the weights must stay valid
     // while it runs. Treated as an amp-only capture: cabinet EQ on, no trims. Failure leaves
     // the path in bypass.
     bool LoadUploadedModel(const float *weights);
 
-    // Call with audio stopped. Turns the cabinet EQ after the model on or off
+    // Call while Process isn't running. Turns the cabinet EQ after the model on or off
     // and clears its memory either way. Each LoadAmpModel resets it to the
     // amp's default: on, unless the amp's capture includes its own cabinet.
     void SetCabinet(bool enabled);
     bool CabinetEnabled() const { return cabinet_enabled_; }
 
     // The volume and tone knob readings, each in [0, 1]. Process glides
-    // toward the latest ones (see OutputControls); they start fully up.
+    // toward the latest ones (see OutputControls); they start fully up. The rev 2
+    // board has no knobs, so the firmware leaves them there, where they change nothing.
     void SetKnobs(float volume, float tone) { controls_.SetKnobs(volume, tone); }
 
-    // Call with audio stopped. Jumps to the latest knob readings without
+    // Call while Process isn't running. Jumps to the latest knob readings without
     // gliding, so audio starts at the knobs' settings rather than gliding
     // down from full volume.
     void ResetKnobs() { controls_.Reset(); }

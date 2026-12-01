@@ -2,13 +2,15 @@
 
 #include <cstddef>
 
-// The carrier board's volume and tone knobs, applied to the final output.
+// The rev 1 carrier board's volume and tone knobs, applied to the final output.
+// The rev 2 board has none; untouched, both stay fully up and pass the signal
+// through unchanged.
 // Volume follows an audio taper down to silence. Tone is a 12 dB/octave
 // low-pass (two one-pole stages; a guitar's own tone control is one) whose
 // corner sweeps from 400 Hz up to fully open, where the signal passes
 // through unchanged.
 //
-// Both pots are linear 10k dividers from 3V3_A into the Daisy's ADC, so
+// On rev 1, both pots are linear 10k dividers from 3V3_A into the Daisy's ADC, so
 // the readings are fractions of full travel. Knob moves glide with a 20 ms
 // time constant, which keeps a turned knob or a noisy reading from clicking.
 class OutputControls {

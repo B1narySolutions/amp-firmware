@@ -4,6 +4,11 @@
 other equipment. It writes a report with pass/fail checks, plots and the raw
 recordings.
 
+> **Still for the rev 1 audio board.** On rev 2 the line out is J5, the knob
+> checks read `5V_SENSE` and `HP_DETECT`, and the test firmware plays without
+> checking that +5V is up, so never run it on USB alone: that drives the
+> unpowered headphone amp past its rating.
+
 ## Setup
 
 1. Connect the Seed3 over USB, running any firmware from this repository.
