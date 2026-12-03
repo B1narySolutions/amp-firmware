@@ -63,13 +63,13 @@ menu "Physical knobs"
     config KNOBS_MASTER_ADDRESS
         hex "Master/mute encoder I2C address"
         range 0x08 0x77
-        default 0x36
+        default 0x37
         depends on KNOBS_ENCODERS
 
     config KNOBS_PARAMETER_ADDRESS
         hex "Parameter encoder I2C address"
         range 0x08 0x77
-        default 0x37
+        default 0x36
         depends on KNOBS_ENCODERS
 
     config KNOBS_MASTER_STEP
