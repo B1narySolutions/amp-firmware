@@ -7,7 +7,7 @@
 // - Pot (CONFIG_KNOBS_GPIO6_POT): a 10k linear pot on the "GPIO" header J8 (3V3, GND, GP6),
 //   read by the ADC as master volume. A stand-in until the encoders arrive.
 // - Encoders (CONFIG_KNOBS_ENCODERS): Adafruit STEMMA QT rotary encoders (seesaw) on the I2C
-//   header: 0x36 adjusts master volume and toggles mute on press. 0x37 adjusts the open slider.
-//   Close A0 on the second board to select 0x37. Its button is unused.
+//   header: 0x37 adjusts master volume and toggles mute on press. 0x36 adjusts the open slider
+//   (its button is unused). Close A0 on the master board to select 0x37.
 //   Their INT pins can share GPIO6 (CONFIG_KNOBS_GPIO6_ENCODER_INT).
 void knobs_init(void);
