@@ -82,3 +82,73 @@ jobs:
       - name: Comment-only change builds identical firmware
         if: contains(github.event.pull_request.labels.*.name, 'comment-only')
         run: make check-comment-only BASE=origin/${{ github.base_ref }}
+
+  # The touchscreen's link protocol, and the effects and tuner the Seed runs,
+  # tested on this machine with AddressSanitizer and UBSan.
+  touchscreen-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: touchscreen
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Ninja
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build
+
+      - name: Link protocol, model loader and tuner page tests
+        run: bash tools/run_host_tests.sh
+
+      - name: Amp controls, effects and tuner tests
+        run: bash seed-dsp/test.sh
+
+  # The ESP32-S3 firmware. Its build also checks that the link's parameter map
+  # matches the knobs in the UI (tools/gen_params.py).
+  touchscreen-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: touchscreen/firmware
+    env:
+      # The version the touchscreen is built and flashed with, and its commit.
+      IDF_VERSION: v5.5.5
+      IDF_COMMIT: b774170ff46c393eeb5e495ea37936038d3f4f4f
+    steps:
+      - uses: actions/checkout@v5
+
+      # ESP-IDF, its Xtensa toolchain and its Python environment.
+      - name: Cache ESP-IDF
+        id: esp-idf
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/esp-idf
+            ~/.espressif
+          key: esp-idf-${{ env.IDF_COMMIT }}-esp32s3-ubuntu-24.04
+
+      # libusb is for OpenOCD, which ESP-IDF's installer runs to check it.
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libusb-1.0-0
+
+      - name: Install ESP-IDF
+        if: steps.esp-idf.outputs.cache-hit != 'true'
+        run: |
+          git clone --quiet --depth 1 --branch "$IDF_VERSION" --recurse-submodules --shallow-submodules https://github.com/espressif/esp-idf.git ~/esp-idf
+          [[ $(git -C ~/esp-idf rev-parse HEAD) == "$IDF_COMMIT" ]] || { echo "$IDF_VERSION is not commit $IDF_COMMIT" >&2; exit 1; }
+          ~/esp-idf/install.sh esp32s3
+          rm -rf ~/.espressif/dist
+
+      - name: Build the firmware
+        run: |
+          . ~/esp-idf/export.sh
+          idf.py build
+
+      # A build that had to pick other component versions rewrites the lock file.
+      - name: Component versions match dependencies.lock
+        run: git diff --exit-code dependencies.lock
