@@ -12,7 +12,7 @@ models share one shape and measure the same.
 
 `make upload PROFILE=1` adds a per-layer cycle table every 5 s; see
 `A2_LITE_PROFILE` in [`src/models/a2_lite.cpp`](../src/models/a2_lite.cpp). Timing differences of a few
-microseconds can come from where code lands in flash, so confirm each
+microseconds can come from where code lands in memory, so confirm each
 change with a normal (non-profiling) build.
 
 Upstream NeuralAmpModelerCore's generic WaveNet has never been measured on

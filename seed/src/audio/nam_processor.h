@@ -4,7 +4,7 @@
 #include <cstddef>
 #include <memory>
 
-// Owns one mono model. SetModel/destruction require audio to be stopped;
+// Owns one mono model. Change or destroy it only while Process isn't running;
 // Process is the only method intended for the audio callback.
 class NamProcessor {
   public:

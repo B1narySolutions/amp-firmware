@@ -20,5 +20,5 @@ float AmpInputGain(AmpId id);
 // Linear gain on the model's output from the amp's output trim, so every amp
 // plays at about the same loudness. 1 for an unknown amp.
 float AmpOutputGain(AmpId id);
-// Returns nullptr for an unknown amp. Construct only while audio is stopped.
+// Returns nullptr for an unknown amp. Construct only while NamAudio::Process isn't running.
 std::unique_ptr<AmpModel> CreateAmpModel(AmpId id);

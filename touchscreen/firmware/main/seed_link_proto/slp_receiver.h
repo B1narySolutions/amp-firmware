@@ -1,5 +1,5 @@
 /*
- * slp_receiver: the Seed's side of the link protocol, ready to drop into the Seed firmware.
+ * slp_receiver: the Seed's side of the link protocol.
  * Pure C99 on top of seed_link_proto.c, no allocation, no libDaisy dependency; the Seed only
  * supplies a UART write function, a millisecond clock and the hooks below. The ESP32 firmware
  * doesn't compile this file; tests/host/test_receiver.c runs it against the real encoder.
@@ -34,7 +34,7 @@ typedef struct {
 
     // Uploaded models are received into this buffer (at least 7484 bytes for A2-Lite). It is a
     // staging buffer: the next upload overwrites it, so on_select_model must copy the weights
-    // into the buffer the engine runs from (while audio is stopped). NULL = refuse uploads.
+    // into the buffer the engine runs from. NULL = refuse uploads.
     uint8_t *model_buf;
     uint32_t model_buf_size;
 
@@ -44,8 +44,8 @@ typedef struct {
     void (*on_chain)(void *ctx, const uint8_t *fx, uint8_t len);   // CAB is implied last
     void (*on_master)(void *ctx, uint8_t volume, bool muted);      // mute must apply at once
     // weights: the received model when m->kind is SLP_MODEL_UPLOADED and it was stored with
-    // that CRC32; NULL if the Seed doesn't hold it (report SLP_STATUS_MODEL_FAILED; the ESP32
-    // then uploads it again). Load models with audio stopped.
+    // that CRC32; NULL if the Seed doesn't hold it: keep the current model, and the ESP32
+    // selects it again once it has uploaded it.
     void (*on_select_model)(void *ctx, const slp_select_model_t *m, const uint8_t *weights);
     void (*on_link)(void *ctx, bool up);                          // the ESP32 appeared / went silent
 #ifdef SLP_RX_TUNER

@@ -33,7 +33,7 @@ test: $(TEST_BIN) $(CAB_TEST_BIN) $(CONTROLS_TEST_BIN) $(BOARD_TEST_BIN) build/t
 	./$(DIGEST_TEST_BIN) $(ENGINE_DIGESTS)
 	python3 -B tests/test_convert_a2.py
 	python3 -B tests/test_check_patterns.py
-	python3 -B tests/test_amp_list.py
+	python3 -B tests/test_shared_lists.py
 else
 test: $(TEST_BIN) $(CAB_TEST_BIN) $(CONTROLS_TEST_BIN) $(BOARD_TEST_BIN)
 	./$(TEST_BIN)
@@ -41,7 +41,7 @@ test: $(TEST_BIN) $(CAB_TEST_BIN) $(CONTROLS_TEST_BIN) $(BOARD_TEST_BIN)
 	./$(CONTROLS_TEST_BIN)
 	./$(BOARD_TEST_BIN)
 	python3 -B tests/test_check_patterns.py
-	python3 -B tests/test_amp_list.py
+	python3 -B tests/test_shared_lists.py
 	@echo 'Skipped the A2-Lite, engine digest and converter tests; missing $(MISSING_MODELS).' >&2
 	@echo 'Run make download-models to enable them.' >&2
 endif

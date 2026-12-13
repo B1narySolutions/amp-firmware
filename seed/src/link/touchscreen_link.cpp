@@ -204,8 +204,8 @@ void RecordPeaks(float block_in_peak, float block_out_peak) noexcept {
     RaisePeak(out_peak, block_out_peak);
 }
 
-// 2000 * log10(x), without libm (its log10f alone is about 800 bytes of flash): x = m * 2^e with
-// m in [1, 2), and ln(m) from the atanh series; t <= 1/3, so four terms are within 0.0001 dB.
+// 2000 * log10(x), without libm: x = m * 2^e with m in [1, 2), and ln(m) from the atanh series;
+// t <= 1/3, so four terms are within about 0.0001 dB.
 static int16_t PeakToCentiDb(float x) {
     if (!(x > 1e-6f))
         return SLP_METER_SILENCE;
@@ -218,12 +218,11 @@ static int16_t PeakToCentiDb(float x) {
     return static_cast<int16_t>(602.05999f * static_cast<float>(e) + 868.58896f * ln_m);
 }
 
-// STATUS twice a second, METERS about 30 times a second.
 void SendTelemetry(const Status &status) {
     const uint32_t now_ms = daisy::System::GetNow();
     if (now_ms - last_status_ms >= 500) {
         last_status_ms = now_ms;
-        // Frames arriving but no link for 3 s: the touchscreen already knows this boot and sent
+        // Bytes arriving but no link for 3 s: the touchscreen already knows this boot and sent
         // its one HELLO reply when it couldn't arrive (say, a cable connected one wire at a
         // time), so it won't send another. A new boot_id makes it answer and resend everything,
         // as after a reboot of the Seed, without touching the audio.
@@ -247,7 +246,6 @@ void SendTelemetry(const Status &status) {
         st.flags |= SLP_STATUS_HAS_TUNER;
         slp_rx_send_status(&link_rx, &st);
     }
-    // The tuner's reading, 20 times a second while it's on (the detection takes well under 1 ms).
     if (tuner_running && now_ms - last_tuner_ms >= kTunerPeriodMs) {
         last_tuner_ms = now_ms;
         const tuner::Detector::Result r = tuner_detector.Estimate();

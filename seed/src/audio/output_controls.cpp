@@ -30,7 +30,7 @@ constexpr std::array<float, kToneSteps> DesignToneTable() {
     std::array<float, kToneSteps> table{};
     for (std::size_t i = 0; i + 1 < kToneSteps; ++i) {
         // e^(-w) as the fourth power of e^(-w/4), which keeps the series
-        // argument under 0.35, where twelve terms are exact to double precision.
+        // argument under 0.35, where twelve terms are far more exact than a float.
         const double w = 2.0 * std::numbers::pi * kToneCornersHz[i] / OutputControls::kSampleRate;
         const double quarter = constexpr_math::Exp(-w / 4.0);
         table[i] = static_cast<float>(1.0 - quarter * quarter * quarter * quarter);

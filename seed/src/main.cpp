@@ -45,11 +45,9 @@ static float upload_running[A2Lite::kWeights];
 // requested_amp / current_command value while an uploaded model runs.
 static constexpr uint32_t kUploadedCommand = 255;
 
-// The effects (../touchscreen/seed-dsp/effects, as on Marcelo's touchscreen-link
-// branch): gate, comp and drive before the amp model, chorus, delay and reverb after it, in the
-// touchscreen's chain order. The delay's 196 KB go in the SDRAM (it reads one line); the reverb
-// reads 12 lines every sample, too slow from the SDRAM (about 75 us a block), so its 100 KB go in
-// the DTCM (the stack keeps the top 28 KB); the chorus's 8 KB in the ordinary RAM.
+// The delay reads one line, so the slow SDRAM will do. The reverb reads 12 every
+// sample, which took 76 us a block from the SDRAM and 36 us from the DTCM, so it
+// shares the DTCM with the stack.
 static float DSY_SDRAM_BSS delay_mem[fx::Delay::kMemFloats];
 static float DTCM_MEM_SECTION reverb_mem[fx::Reverb::kMemFloats];
 static float chorus_mem[fx::Chorus::kMemFloats];
@@ -232,7 +230,8 @@ static void ResumeProcessing() { pause_requested.store(false, std::memory_order_
 
 // Sent by scripts/flash_boot.sh so make upload works without the BOOT and
 // RESET buttons. Resets into the Daisy bootloader, which waits for a new app,
-// or with 'U' into the STM32 ROM DFU bootloader; does not return.
+// or with 'U' into the STM32 ROM DFU bootloader, which can replace the Daisy
+// one; does not return.
 static void EnterBootloaderIfRequested() {
     if (!bootloader_requested.load(std::memory_order_relaxed))
         return;
@@ -242,8 +241,6 @@ static void EnterBootloaderIfRequested() {
     PauseProcessing();
     seed.PrintLine(">>> rebooting into the %s", stm_dfu_requested.load(std::memory_order_relaxed) ? "STM32 DFU" : "Daisy bootloader");
     seed.DelayMs(50); // Let the USB transfer finish before the reset.
-    // Run by the Daisy bootloader: 'B' goes back to it and it waits for a new app (in QSPI); 'U'
-    // goes to the STM32's own DFU, which can replace the bootloader itself (or restore a backup).
     daisy::System::ResetToBootloader(stm_dfu_requested.load(std::memory_order_relaxed) ? daisy::System::BootloaderMode::STM : daisy::System::BootloaderMode::DAISY_INFINITE_TIMEOUT);
 }
 
@@ -366,7 +363,6 @@ static void InitHardware() {
 }
 
 static void ApplyPendingAmpCommand(AppState &state) {
-    // Do nothing unless the USB handler has recorded a new command.
     const uint32_t command = requested_amp.load(std::memory_order_relaxed);
     if (command == state.current_command)
         return;
@@ -525,7 +521,7 @@ static void ApplyPendingUpload(AppState &state) {
 }
 
 // Console keys, for bench tests without the touchscreen: each toggles one effect at the
-// touchscreen's default settings for that model.
+// touchscreen's default settings for that model (tests/test_shared_lists.py).
 static void ApplyFxKey() {
     const char key = fx_key.exchange(0, std::memory_order_relaxed);
     struct Key {

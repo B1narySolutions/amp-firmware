@@ -25,7 +25,7 @@ bool NamAudio::LoadAmpModel(AmpId amp) {
     input_gain_ = AmpInputGain(amp);
     output_gain_ = AmpOutputGain(amp);
 
-    // Free the old model first; two never coexist (delay lines take much of SRAM).
+    // Free the old model first; the heap can't hold two.
     processor_.ClearModel();
 
     // Build and prepare the new model; on any failure audio stays in bypass.
@@ -49,7 +49,7 @@ bool NamAudio::LoadUploadedModel(const float *weights) {
     output_gain_ = 1.0f;
     processor_.ClearModel();
     try {
-        // check-patterns: allow heap: models are built on the load path, with audio stopped.
+        // check-patterns: allow heap: models are built on the load path, while Process isn't running.
         ready_ = processor_.SetModel(std::make_unique<A2Lite>(weights), kSampleRate, kBlockSize);
     } catch (...) {
         // Allocation/construction failure must not prevent audio startup.

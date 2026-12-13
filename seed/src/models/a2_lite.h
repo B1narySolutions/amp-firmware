@@ -48,11 +48,11 @@ void EnableCycleCounter();
 } // namespace a2_lite::profile
 #endif
 
-// Fixed-shape A2-Lite inference. Weights must outlive this object (embedded
-// flash). Buffers are allocated in Reset; process never allocates.
+// Fixed-shape A2-Lite inference. Weights must outlive this object. Buffers are allocated in Reset; process never allocates.
 //
-// Each layer's delay line only holds that layer's own input, so a block is
-// processed layer by layer rather than sample by sample. Delay lines are
+// Each layer's delay line only holds that layer's own input (less a constant;
+// see FoldResidualBiases), so a block is processed layer by layer rather than
+// sample by sample. Delay lines are
 // ring buffers whose first frames are mirrored past the end, so the windows
 // each tap pass reads are contiguous and taps are plain offsets. Each layer
 // writes its output straight into the next layer's delay line, and the skip

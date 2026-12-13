@@ -10,7 +10,7 @@
 // low mids, and rolls off steeply above 5 kHz, where real speakers stop.
 //
 // A cascade of biquads rather than a measured cabinet impulse response: it
-// costs a few microseconds per block and needs no licensed IR data.
+// costs about 13 us per block and needs no licensed IR data.
 class CabFilter {
   public:
     // The coefficients are designed at compile time for this rate only.

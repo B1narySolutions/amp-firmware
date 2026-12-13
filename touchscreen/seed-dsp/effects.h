@@ -5,7 +5,7 @@
 // because only the Seed has the audio.
 //
 // Built for the Seed's constraints: no allocation, no libDaisy, and no libm (the few exp/sin values
-// come from small approximations in effects.cpp), so the code stays a few KB of flash. The caller
+// come from small approximations in effects.cpp), which saves about 13 KB. The caller
 // owns the delay memory, so on the Seed it can sit in the 64 MB SDRAM (DSY_SDRAM_BSS) instead of
 // the internal RAM the amp model needs: Delay::kMemFloats and Reverb::kMemFloats floats.
 //
@@ -14,10 +14,9 @@
 // Once off and silent, an effect costs nothing.
 //
 // Threading: Set() from the control thread (it only stores the settings); Process() from the
-// audio thread, which picks up new settings at the start of the next block and glides to them.
+// audio thread, which picks up new settings at the start of the next block.
 //
-// Every member starts at zero (Init() sets the rest), so a static effect lands in .bss: no copy of
-// it is stored in the Seed's flash.
+// Chorus, Delay and Reverb need Init() before Process().
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -76,7 +75,7 @@ class Compressor {
     static float MakeupDb(int16_t knob);
     // The static curve: output level for an input level (dB), for tests and logs.
     static float CurveDb(float in_db, float threshold_db, float ratio);
-    float ReductionDb() const { return reduction_db_; } // the last block's gain reduction
+    float ReductionDb() const { return reduction_db_; } // the last sample's gain change
 
   private:
     void Apply(bool on, const int16_t k[kMaxKnobs]);
@@ -88,10 +87,8 @@ class Compressor {
     float reduction_db_ = 0;
 };
 
-// 2x up- and downsampling with a half-band filter of `Pairs` coefficient pairs (least-squares
-// designs: 16 pairs, flat to 18 kHz and -116 dB from 30 kHz at 48 -> 96 kHz; 8 pairs, flat to 24 kHz
-// and -126 dB from 72 kHz at 96 -> 192 kHz). The drive's gain of up to 66 dB lifts whatever the
-// filters leave, so they need to reject that deep. Delay: 2 * Pairs - 1 input samples.
+// 2x up- and downsampling with a half-band filter of `Pairs` coefficient pairs.
+// test_effects.cpp holds the drive's aliasing to a limit. Delay: 2 * Pairs - 1 input samples.
 template <int Pairs> class HalfBand2x {
   public:
     static constexpr int kLatency = 2 * Pairs - 1;
@@ -112,7 +109,7 @@ template <int Pairs> class HalfBand2x {
 // mid hump), 1 Big Muff (two cascaded clipping stages; tone blends a low-pass and a high-pass, which
 // scoops the mids), 2 Klon-style (soft clipping blended with more clean signal the lower the gain;
 // treble tone), 3 Rat (up to 66 dB of gain whose bandwidth shrinks with gain, as the LM308's does,
-// into hard diode clipping; filter tone). Against aliasing, the clipping runs through an
+// into the clipper; filter tone). Against aliasing, the clipping runs through an
 // antiderivative anti-aliased clipper at 96 kHz (Tube Screamer, Klon: the pedal adds 23 samples,
 // 0.48 ms, of delay while it's on) or 192 kHz (Big Muff, Rat: 27.5 samples, 0.57 ms).
 class Drive {
@@ -124,8 +121,8 @@ class Drive {
 
   private:
     void Apply(bool on, uint8_t model, const int16_t k[kMaxKnobs]);
-    float Stage(float r); // 96 kHz: the gain stage, clipped at 192 kHz, plus the clean signal
-    float Shape(float s); // 192 kHz: gain and clipping
+    float Stage(float r); // 96 kHz: the gain stage (clipped at 192 kHz if x4_) plus the clean signal
+    float Shape(float s); // 192 kHz if x4_, else 96: gain and clipping
     // Cubic soft clipper (slope 1 at 0, +-1 from |x| = 1.5) with first-order antiderivative
     // anti-aliasing: the mean of the curve between the previous input and this one.
     static float Clip(float x, float &prev);
@@ -152,7 +149,7 @@ class Drive {
 // 120 degrees apart, plus a faster 6.5 Hz shimmer, as string ensembles do). Mono output.
 class Chorus {
   public:
-    static constexpr std::size_t kMemFloats = 2048; // 42 ms
+    static constexpr std::size_t kMemFloats = 2048; // 43 ms
     enum Model : uint8_t { kClassic = 0, kDimension = 1, kEnsemble = 2 };
     void Init(float *mem);
     void Set(bool on, uint8_t model, const int16_t knobs[3]) { settings_.Set(on, model, knobs, 3); }
@@ -209,7 +206,7 @@ class Delay {
     float lp_a_ = 0, lp_z_ = 0;   // repeat tone (one-pole low-pass in the loop)
     float hp_a_ = 0, hp_z_ = 0;   // tape: low cut in the loop
     float wow_phase_ = 0, flutter_phase_ = 0;
-    uint32_t quiet_ = 0;          // samples of silence in the loop since it was turned off
+    uint32_t quiet_ = 0;          // samples in a row the loop has been silent
 };
 
 // Knobs: DECAY (time for the tail to fall 60 dB; range depends on the model), PRE-DELAY (0 .. 100
@@ -291,7 +288,7 @@ class Rig {
     static int Slot(uint8_t fx);
     void Push(uint8_t fx);
     void Run(float *x, std::size_t n, bool pre);
-    // The chain order (effect ids, 0 = end; all 0 = the default order), double-buffered: SetChain
+    // The chain order (effect ids, 0 = end; the default order until SetChain), double-buffered: SetChain
     // fills the spare copy and bumps the generation (32-bit: lock-free on the Seed, where 64-bit
     // atomics aren't); the audio thread keeps its last good copy if one changes under it.
     static constexpr int kChainMax = 8;

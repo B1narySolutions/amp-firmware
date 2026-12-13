@@ -18,7 +18,7 @@
 //
 // Threading: Push() from the audio callback (two biquads, a one-pole and a ring write per sample);
 // Estimate() from the main loop (about 230k multiply-adds; call it some 20 times a second while the
-// tuner is open). Push() never waits for Estimate(): the ring holds well over twice what
+// tuner is open). Push() never waits for Estimate(): the ring holds over twice what
 // Estimate() reads, so the samples it copies are never being overwritten. No allocation, no libm.
 #include <atomic>
 #include <cstddef>
@@ -60,7 +60,7 @@ class Detector {
     struct Result {
         float hz;       // 0 when there is no clear pitch
         float level_db; // RMS of the analysed window, dBFS (-120 for silence)
-        float clarity;  // 1 - the dip's depth: near 1 for a clean note, 0 when there is none
+        float clarity;  // 1 minus the normalised difference at the dip: near 1 for a clean note, 0 for none
     };
 
     Detector() { Reset(); }

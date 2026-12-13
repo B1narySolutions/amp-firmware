@@ -8,7 +8,7 @@
 // through unchanged.
 // Volume follows an audio taper down to silence. Tone is a 12 dB/octave
 // low-pass (two one-pole stages; a guitar's own tone control is one) whose
-// corner sweeps from 400 Hz up to fully open, where the signal passes
+// corners sweep from 400 Hz up to fully open, where the signal passes
 // through unchanged.
 //
 // On rev 1, both pots are linear 10k dividers from 3V3_A into the Daisy's ADC, so

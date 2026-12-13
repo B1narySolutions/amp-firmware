@@ -29,15 +29,3 @@ Each header says what its module does and which thread may call it.
   for anything you measure. Only the status line of a normal (not `PROFILE=1`) build on a real Seed
   counts as a measurement, because code placement alone moves it by a few microseconds.
 - Give any new processing path the `tests/allocation_guard.h` assert.
-
-## Code comments
-
-This code is presented and open-sourced, so write for a reader seeing it cold:
-
-- Split a function into steps with blank lines, each with a one-line comment saying what it does:
-  about one comment line per three or four lines of code.
-- Keep comments that explain why: a measured trade-off, a hardware constraint, an ownership rule.
-- Don't restate the code or the function's name.
-- Check precise claims ("only when…", "never…") against the code, including bypass and failure
-  paths. This is where comments have gone wrong.
-- For a change meant to touch only comments, run `make check-comment-only`.

@@ -5,8 +5,7 @@
 namespace fx {
 namespace {
 
-// Small maths, so the Seed build links no libm (Rocco's cab filter avoids it for the same reason:
-// about 13 KB of flash). Accuracy is far beyond what a knob setting needs.
+// Small maths, so the Seed build links no libm (about 13 KB). Accuracy is far beyond what a knob setting needs.
 inline float Floor(float x) {
     const int i = static_cast<int>(x);
     return static_cast<float>(x < static_cast<float>(i) ? i - 1 : i);
@@ -55,7 +54,7 @@ inline float Sqrt(float x) {
     return y;
 }
 
-// sin(2 pi p) for p in [0, 1), error about 0.001: for the tape's wow and flutter.
+// sin(2 pi p) for p in [0, 1), error about 0.001: for the LFOs and the chorus's mix.
 inline float Sin2Pi(float p) {
     const float t = 2.0f * (p - 0.5f); // sin(2 pi p) = -sin(pi t), t in [-1, 1)
     const float a = t < 0 ? -t : t;
@@ -239,6 +238,17 @@ constexpr uint32_t kApLen[Reverb::kAllpasses] = {605, 480, 371, 245};
 constexpr uint32_t kSpringLen[Reverb::kSprings] = {1490, 1913};
 constexpr float kMaxScale = 1.25f;
 constexpr uint32_t kPreMax = 4800 + 1; // 100 ms
+
+constexpr std::size_t MemoryUsed() {
+    std::size_t used = kPreMax;
+    for (uint32_t len : kApLen)
+        used += static_cast<uint32_t>(len * kMaxScale) + 1;
+    for (uint32_t len : kCombLen)
+        used += static_cast<uint32_t>(len * kMaxScale) + 1;
+    return used;
+}
+static_assert(MemoryUsed() <= Reverb::kMemFloats);
+
 constexpr float kSpringA = 0.6f;
 // The allpass chain's delay at low frequencies: 24 stages of K (1 - a^2) / (1 + 2 a cos(K w) + a^2)
 // with K = 6, a = 0.6 is 36 samples at 100 Hz and 42 at 1 kHz; it rises to 576 at 4 kHz.
@@ -762,9 +772,9 @@ void Chorus::Apply(bool on, uint8_t model, const int16_t k[kMaxKnobs]) {
     base_ = kChorusShapes[model_].base_ms * (kSampleRate / 1000.0f);
     depth_ = DepthMs(model_, k[1]) * (kSampleRate / 1000.0f);
     rate_ = RateHz(model_, k[0]) / kSampleRate;
-    // Equal power: dry cos, wet sin of MIX * 90 degrees. Several voices are scaled between summing
-    // as uncorrelated (the treble) and as identical (the bass, where their small delay differences
-    // barely matter): Dimension's two by 1/sqrt(2), Ensemble's three by 1/2.
+    // Equal power: dry cos, wet sin of MIX * 90 degrees. Dimension's two voices are scaled to sum as
+    // uncorrelated, by 1/sqrt(2). Ensemble's three get 1/2, between uncorrelated (the treble) and
+    // identical (the bass, where their small delay differences barely matter).
     const float m = Knob(k[2]);
     dry_ = Sin2Pi(0.25f * m + 0.25f);
     wet_ = Sin2Pi(0.25f * m) * (model_ == kEnsemble ? 0.5f : model_ == kDimension ? 0.70710678f : 1.0f);

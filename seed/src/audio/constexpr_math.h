@@ -1,8 +1,7 @@
 #pragma once
 
 // Taylor series, so filter designs run at compile time and the firmware
-// links none of libm's sin, cos, exp or pow (about 13 KB of its 128 KB
-// flash). Twelve terms are exact to double precision only for small
+// links none of libm's sin, cos, exp or pow (about 13 KB). Twelve terms are exact to double precision only for small
 // arguments, so each caller notes the range it uses.
 namespace constexpr_math {
 
