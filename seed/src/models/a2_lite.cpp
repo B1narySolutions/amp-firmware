@@ -11,6 +11,9 @@ using namespace a2_lite;
 constexpr int kHeadTapsPerPass = 4;
 static_assert(kHeadTaps % kHeadTapsPerPass == 0, "ProcessHead runs whole passes only");
 
+// Outputs each pass works on side by side. Independent of the taps per pass.
+constexpr int kHeadFramesPerStep = 4;
+
 #ifdef A2_LITE_PROFILE
 #include "stm32h7xx.h"
 
@@ -311,10 +314,10 @@ void A2Lite::ProcessHead(float *output, int frame_count) {
             w[i] = head_taps_[tap * kChannels + i];
         const float *history = head_history_.Window(start, kHeadTaps - 1 - tap);
 
-        // Four outputs at a time, then any left over.
+        // Several outputs at a time, then any left over one by one.
         int t = 0;
-        for (; t + 4 <= frame_count; t += 4)
-            AccumulateHeadFrames<4>(output + t, w, history + t * kChannels);
+        for (; t + kHeadFramesPerStep <= frame_count; t += kHeadFramesPerStep)
+            AccumulateHeadFrames<kHeadFramesPerStep>(output + t, w, history + t * kChannels);
         for (; t < frame_count; ++t)
             AccumulateHeadFrames<1>(output + t, w, history + t * kChannels);
     }
