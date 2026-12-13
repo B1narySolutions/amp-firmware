@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := build
 JOBS ?= 4
 
-.PHONY: install download-models build model upload program-dfu monitor format format-check clang-format-version check check-patterns check-size check-comment-only update-engine-digests compiledb test viz viz-docs hwtest hwtest-build hwtest-upload hwtest-sim clean help
+.PHONY: install download-models build model upload program-dfu monitor format format-check clang-format-version check check-patterns check-size check-comment-only update-engine-digests compiledb test viz viz-docs viz-report hwtest hwtest-build hwtest-upload hwtest-sim clean help
 install: ## Install the ARM toolchain and dfu-util, and fetch pinned libDaisy and NAM Core into libs/.
 	bash scripts/install.sh
 
@@ -46,6 +46,10 @@ README_FIGURES = accuracy accuracy_over_time amp_frequency_response amp_gain_cur
 viz-docs: viz ## Render the figures and copy the README's to docs/images/.
 	@mkdir -p docs/images
 	cp $(addprefix build/viz/,$(addsuffix .png,$(README_FIGURES))) docs/images/
+
+viz-report: ## Render light, print-sized figures for the written report to build/viz/report/.
+	@test -f libs/NeuralAmpModelerCore/Dependencies/eigen/Eigen/Core || { echo 'Missing NAM Core (the accuracy reference); run make install.'; exit 1; }
+	$(MAKE) -f viz/viz.mk viz-report
 
 # Hardware tests (docs/hardware-tests.md). make hwtest flashes the test
 # firmware, measures through a loopback cable, flashes the main firmware back
