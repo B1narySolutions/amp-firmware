@@ -24,7 +24,6 @@ class SupplyGate {
         if (!(sense_volts >= kCloseVolts))
             open_ = false;
 
-        // While closed, count good readings; any other starts again.
         if (!open_) {
             good_readings_ = sense_volts >= kOpenVolts ? good_readings_ + 1 : 0;
             if (good_readings_ >= kOpenReadings) {

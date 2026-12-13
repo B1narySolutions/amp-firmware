@@ -105,12 +105,10 @@ static uint32_t ticks_per_us = 1; // Set in InitHardware after clocks are config
 static constexpr uint32_t kBlockBudgetUs = static_cast<uint32_t>(NamAudio::kBlockSize * 1000000.0 / NamAudio::kSampleRate);
 
 static void RecordCallbackTiming(uint32_t elapsed_us) {
-    // Raise the peak if this is the longest callback since the last status line.
     uint32_t previous = max_callback_us.load(std::memory_order_relaxed);
     while (elapsed_us > previous && !max_callback_us.compare_exchange_weak(previous, elapsed_us, std::memory_order_relaxed)) {
     }
 
-    // Add to the totals the status line averages and counts from.
     total_callback_us.fetch_add(elapsed_us, std::memory_order_relaxed);
     if (elapsed_us >= kBlockBudgetUs)
         overruns.fetch_add(1, std::memory_order_relaxed);
@@ -159,7 +157,6 @@ void AudioCallback(daisy::AudioHandle::InputBuffer input_channels, daisy::AudioH
     if (watchdog_running.load(std::memory_order_acquire))
         watchdog::Feed();
 
-    // The board: whether +5V is up, and whether headphones are in.
     const bool powered = supply_gate.Update(seed.adc.GetFloat(0) * rev2::kAdcReferenceVolts);
     const bool headphones = headphone_detect.Update(!headphone_pin.Read());
     supply_good.store(powered, std::memory_order_relaxed);
@@ -180,11 +177,9 @@ void AudioCallback(daisy::AudioHandle::InputBuffer input_channels, daisy::AudioH
         ProcessChain(input_channels[0], input_channels[1], output_channels[0], output_channels[1], n);
     ApplyMasterAndMeasure(input_channels[0], output_channels[0], frame_count);
 
-    // Headphones on output 1, the speaker on output 2.
     output_stage.Process(output_channels[0], output_channels[0], output_channels[1], frame_count, powered, headphones, !pause);
     speaker_pin.Write(output_stage.SpeakerEnabled());
 
-    // Record how long the block took.
     in_audio_callback.store(false, std::memory_order_relaxed);
     const uint32_t elapsed_ticks = daisy::System::GetTick() - start_tick;
     RecordCallbackTiming(elapsed_ticks / ticks_per_us);
@@ -193,9 +188,6 @@ void AudioCallback(daisy::AudioHandle::InputBuffer input_channels, daisy::AudioH
 // USB interrupt: record a command only. Never allocate or construct a model
 // here.
 void OnUsbReceive(uint8_t *data, uint32_t *byte_count) {
-    // '0'-'5' select bypass or an amp; 'C' toggles the cabinet; 'B' asks for
-    // the Daisy bootloader and 'U' for the STM32's own DFU; the effect keys
-    // toggle an effect (ApplyFxKey); '+' and '-' turn the volume.
     for (uint32_t i = 0; i < *byte_count; ++i) {
         if (data[i] >= '0' && data[i] <= '5')
             requested_amp.store(data[i] - '0', std::memory_order_relaxed);
@@ -236,8 +228,8 @@ static void EnterBootloaderIfRequested() {
     if (!bootloader_requested.load(std::memory_order_relaxed))
         return;
 
-    // Fade out and announce the reboot. The callback must go on feeding the
-    // watchdog, or it would reset back into this firmware first.
+    // The callback must go on feeding the watchdog, or it would reset back into
+    // this firmware first.
     PauseProcessing();
     seed.PrintLine(">>> rebooting into the %s", stm_dfu_requested.load(std::memory_order_relaxed) ? "STM32 DFU" : "Daisy bootloader");
     seed.DelayMs(50); // Let the USB transfer finish before the reset.
@@ -279,7 +271,6 @@ static void ReportProfile(AppState &state) {
     if (blocks == 0)
         return;
 
-    // Average cycles per block since the last table, from a running counter.
     const auto take = [blocks](volatile uint32_t &counter, uint32_t &mark) {
         const uint32_t now = counter;
         const uint32_t delta = now - mark;
@@ -287,13 +278,11 @@ static void ReportProfile(AppState &state) {
         return delta / blocks;
     };
 
-    // Table header and the input stage.
     const uint32_t input = take(a2_lite::profile::input_cycles, state.input_mark);
     uint32_t total = input;
     seed.PrintLine("=== A2-Lite cycles/block over %lu blocks (budget %lu cycles) ===", static_cast<unsigned long>(blocks), static_cast<unsigned long>(daisy::System::GetSysClkFreq() / 1000000 * kBlockBudgetUs));
     seed.PrintLine("  input     %6lu", static_cast<unsigned long>(input));
 
-    // One row per layer, with cycles per multiply-add.
     for (int i = 0; i < a2_lite::kLayers; ++i) {
         const uint32_t cycles = take(a2_lite::profile::layer_cycles[i], state.layer_marks[i]);
         total += cycles;
@@ -302,7 +291,6 @@ static void ReportProfile(AppState &state) {
         seed.PrintLine("  L%02d k%2d d%3d %6lu  %lu.%02lu cyc/MAC", i, a2_lite::kKernelSizes[i], a2_lite::kDilations[i], static_cast<unsigned long>(cycles), static_cast<unsigned long>(cyc_per_mac_x100 / 100), static_cast<unsigned long>(cyc_per_mac_x100 % 100));
     }
 
-    // Head and total.
     const uint32_t head = take(a2_lite::profile::head_cycles, state.head_mark);
     total += head;
     seed.PrintLine("  head      %6lu", static_cast<unsigned long>(head));
@@ -339,7 +327,6 @@ static void InitHardware() {
     speaker_pin.Write(false);
     headphone_pin.Init(rev2::kHeadphoneDetect, daisy::GPIO::Mode::INPUT, daisy::GPIO::Pull::PULLUP);
 
-    // Audio format: 48 kHz, 48-sample blocks.
     static_assert(NamAudio::kSampleRate == 48000.0, "The codec is set to 48 kHz below");
     seed.SetAudioSampleRate(daisy::SaiHandle::Config::SampleRate::SAI_48KHZ);
     seed.SetAudioBlockSize(NamAudio::kBlockSize);
@@ -358,7 +345,6 @@ static void InitHardware() {
     a2_lite::profile::EnableCycleCounter();
 #endif
 
-    // Route incoming USB bytes to the key handler.
     seed.usb_handle.SetReceiveCallback(OnUsbReceive, daisy::UsbHandle::FS_INTERNAL);
 }
 
@@ -367,11 +353,9 @@ static void ApplyPendingAmpCommand(AppState &state) {
     if (command == state.current_command)
         return;
 
-    // Pause processing before changing the model or its state. Construction
-    // and prewarming may allocate and take longer than an audio block.
+    // Construction and prewarming allocate and can outlast an audio block.
     PauseProcessing();
 
-    // Command 0 is bypass; anything else loads that amp.
     bypass = command == 0;
     if (!bypass) {
         state.selected_amp = static_cast<AmpId>(command);
@@ -380,7 +364,6 @@ static void ApplyPendingAmpCommand(AppState &state) {
     }
     state.current_command = command;
 
-    // Resume audio and report the result.
     ResumeProcessing();
     if (bypass)
         seed.PrintLine(">>> bypass");
@@ -389,8 +372,7 @@ static void ApplyPendingAmpCommand(AppState &state) {
 }
 
 static void ApplyPendingCabinetCommand() {
-    // Do nothing unless the USB handler has asked for a toggle. The request
-    // is a flag rather than a target state because each amp load resets the
+    // A toggle rather than a target state, because each amp load resets the
     // cabinet to that amp's default.
     if (!cabinet_toggle_requested.exchange(false, std::memory_order_relaxed))
         return;
@@ -428,7 +410,6 @@ static void ReportBoard(AppState &state) {
     const bool supply_changed = !state.board_reported || supply != state.reported_supply;
     const bool headphones_changed = headphones != state.reported_headphones;
 
-    // Remember what is about to be printed.
     state.board_reported = true;
     state.reported_supply = supply;
     state.reported_headphones = headphones;
@@ -441,7 +422,6 @@ static void ReportBoard(AppState &state) {
         return;
     }
 
-    // Say where the sound goes whenever that may have changed.
     if (supply_changed)
         seed.PrintLine(">>> +5V good (%lu mV)", millivolts);
     if (supply_changed || headphones_changed)
@@ -449,25 +429,21 @@ static void ReportBoard(AppState &state) {
 }
 
 static void ReportStatus(AppState &state) {
-    // Report once per second.
     const uint32_t now_ms = daisy::System::GetNow();
     if (now_ms - state.last_report_ms < 1000)
         return;
 
-    // Toggle the LED, and print the header every 20 status lines.
     state.last_report_ms = now_ms;
     state.led_on = !state.led_on;
     seed.SetLed(state.led_on);
     if (state.report_count++ % 20 == 0)
         PrintHeader();
 
-    // Read and reset the counters the audio callback has been filling.
     const uint32_t callbacks = audio_callbacks.exchange(0);
     const uint32_t max_us = max_callback_us.exchange(0);
     const uint32_t total_us = total_callback_us.exchange(0);
     const uint32_t overrun_count = overruns.exchange(0);
 
-    // Turn them into averages, percentages of the budget, and headroom.
     const uint32_t avg_us = callbacks ? total_us / callbacks : 0;
     const uint32_t avg_pct = avg_us * 100 / kBlockBudgetUs;
     const uint32_t peak_pct = max_us * 100 / kBlockBudgetUs;
@@ -477,7 +453,6 @@ static void ReportStatus(AppState &state) {
     state.last_max_us = max_us;
     state.total_overruns += overrun_count;
 
-    // Print the status line.
     const char *mode = bypass ? "bypass" : (state.model_ready ? "active" : "failed");
     const char *cabinet = !active ? "-" : audio.CabinetEnabled() ? "on" : "off";
     seed.PrintLine("[%-6s %-18s]  cab %-3s  avg %3lu%% (%4lu us)  peak %3lu%% (%4lu us)  headroom %5ld us  blocks %4lu  overruns %lu", mode, active ? (state.uploaded ? "SD profile" : AmpName(state.selected_amp)) : "-", cabinet, static_cast<unsigned long>(avg_pct), static_cast<unsigned long>(avg_us), static_cast<unsigned long>(peak_pct), static_cast<unsigned long>(max_us), static_cast<long>(headroom_us), static_cast<unsigned long>(callbacks), static_cast<unsigned long>(overrun_count));
@@ -495,7 +470,6 @@ static void ReportStatus(AppState &state) {
 #endif
 }
 
-// Switches to an SD profile the touchscreen selected.
 static void ApplyPendingUpload(AppState &state) {
     touchscreen_link::Profile profile;
     if (!touchscreen_link::TakeSelectedProfile(profile))
@@ -505,7 +479,6 @@ static void ApplyPendingUpload(AppState &state) {
     if (state.uploaded && state.uploaded_hash == profile.hash && !bypass && state.model_ready)
         return;
 
-    // Pause, swap the weights the engine reads, and build the model on them.
     PauseProcessing();
     memcpy(upload_running, profile.weights, sizeof(upload_running));
     bypass = false;
@@ -515,7 +488,6 @@ static void ApplyPendingUpload(AppState &state) {
     state.current_command = kUploadedCommand;
     requested_amp.store(kUploadedCommand, std::memory_order_relaxed);
 
-    // Resume audio and report the result.
     ResumeProcessing();
     seed.PrintLine(">>> SD profile %08lx %s", static_cast<unsigned long>(state.uploaded_hash), state.model_ready ? "loaded" : "FAILED to load");
 }
@@ -586,13 +558,11 @@ int main() {
     rig.Init(delay_mem, reverb_mem, chorus_mem); // the SDRAM is up after seed.Init()
     InitTouchscreenLink();
 
-    // Load the default amp and start audio.
     AppState state;
     state.model_ready = audio.LoadAmpModel(state.selected_amp);
     StartAudioAndWatchdog();
     state.last_report_ms = daisy::System::GetNow();
 
-    // Audio runs in the callback; this loop handles commands and reporting.
     while (true) {
         EnterBootloaderIfRequested();
         ApplyPendingAmpCommand(state);

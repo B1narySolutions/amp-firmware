@@ -46,7 +46,6 @@ static constexpr uint32_t kTunerPeriodMs = 50;
 // without this.
 static constexpr float kSeedAudioRate = 16e6f / 6.0f * 295.0f / 16.0f / 1024.0f;
 
-// When SendTelemetry last sent each message.
 static uint32_t last_status_ms = 0;
 static uint32_t last_meters_ms = 0;
 static uint32_t last_tuner_ms = 0;
@@ -165,7 +164,6 @@ void Init(const Handlers &link_handlers) {
 void Poll() {
     StopTunerIfAbandoned();
 
-    // Hand the received bytes to the receiver, which calls the handlers above.
     uint8_t buf[256];
     const size_t n = link_uart::Read(buf, sizeof(buf));
     link_rx_bytes += static_cast<uint32_t>(n);

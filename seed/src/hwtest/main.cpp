@@ -5,8 +5,7 @@
 // jack to the input jack, that is a loopback measurement of the whole analog
 // chain; all analysis happens on the host (hwtest/).
 //
-// It links no amp models: the main firmware fills nearly all of the 128 KB
-// of internal flash, and the audio chain under test is the same in bypass.
+// It links no amp models: the analog chain under test doesn't depend on them.
 //
 // Protocol: newline-terminated text commands, one reply line each.
 //   id              HWTEST proto=1 ... (board, rates, limits, SDRAM check)
@@ -16,8 +15,8 @@
 //   knobs <blocks>  records the raw volume and tone ADC readings once a block
 //   load <percent>  busy-waits each callback to that share of the budget
 // run and knobs reply with a DATA line, the raw float32 recording and an END
-// line. Errors reply ERR <reason>. A 'B' byte reboots into DFU, as in the main
-// firmware, so make upload works from this firmware too.
+// line. Errors reply ERR <reason>. A 'B' byte reboots into the Daisy bootloader, as in
+// the main firmware, so make upload works from this firmware too.
 #include "audio/audio_format.h"
 #include "daisy_seed.h"
 #include "usbd_cdc.h"
@@ -42,8 +41,7 @@ constexpr size_t kMaxFrames = 20 * kSampleRate;
 constexpr uint32_t kMaxLoadPercent = 95;
 enum Knob : uint8_t { kVolumeKnob, kToneKnob, kKnobCount };
 
-// Flash-resident table the synthetic load reads, so it exercises the flash
-// and FPU like the model's weight reads do.
+// The synthetic load reads this, as the model reads its weights.
 constexpr size_t kLoadTableSize = 4096;
 constexpr std::array<float, kLoadTableSize> kLoadTable = [] {
     std::array<float, kLoadTableSize> table{};
@@ -122,7 +120,6 @@ static void RunSyntheticLoad(uint32_t start_tick) {
 void AudioCallback(daisy::AudioHandle::InputBuffer in, daisy::AudioHandle::OutputBuffer out, size_t frame_count) {
     const uint32_t start_tick = daisy::System::GetTick();
 
-    // Silence unless a capture is running.
     for (size_t i = 0; i < frame_count; ++i) {
         out[0][i] = 0.0f;
         out[1][i] = 0.0f;
@@ -130,12 +127,10 @@ void AudioCallback(daisy::AudioHandle::InputBuffer in, daisy::AudioHandle::Outpu
 
     if (capture_state.load(std::memory_order_acquire) == CaptureState::Running) {
         if (capture_knobs) {
-            // One frame of raw ADC readings per block.
             recording[capture_position * kChannels] = seed.adc.Get(kVolumeKnob);
             recording[capture_position * kChannels + 1] = seed.adc.Get(kToneKnob);
             capture_position += 1;
         } else {
-            // Play the stimulus and record both inputs, sample for sample.
             for (size_t i = 0; i < frame_count && capture_position + i < capture_frames; ++i) {
                 const size_t frame = (capture_position + i) * kChannels;
                 out[0][i] = stimulus[frame];
@@ -146,19 +141,17 @@ void AudioCallback(daisy::AudioHandle::InputBuffer in, daisy::AudioHandle::Outpu
             capture_position += frame_count;
         }
 
-        // Hand the recording back to the main loop once it is complete.
         if (capture_position >= capture_frames)
             capture_state.store(CaptureState::Done, std::memory_order_release);
     }
 
-    // Optional busy work, then the block's timing.
     RunSyntheticLoad(start_tick);
     RecordTiming((daisy::System::GetTick() - start_tick) / ticks_per_us);
 }
 
 // Starts an upload of frames stereo frames into stimulus. A refused upload
 // still swallows its bytes, so they can't be read as commands (a stray 'B'
-// would reboot into DFU).
+// would reboot the board).
 static void BeginUpload(const char *argument) {
     const unsigned long frames = strtoul(argument, nullptr, 10);
     if (frames == 0 || frames > 100 * kMaxFrames) {
@@ -177,7 +170,6 @@ void OnUsbReceive(uint8_t *data, uint32_t *byte_count) {
     for (uint32_t i = 0; i < *byte_count; ++i) {
         const uint8_t byte = data[i];
 
-        // Upload bytes go straight into the stimulus buffer.
         if (upload_remaining > 0) {
             if (!upload_discard)
                 stimulus_bytes[upload_position++] = byte;
@@ -186,13 +178,12 @@ void OnUsbReceive(uint8_t *data, uint32_t *byte_count) {
             continue;
         }
 
-        // Commands are lowercase, so a capital B is always the DFU request.
+        // Commands are lowercase, so a capital B is always the reboot request.
         if (byte == 'B') {
             bootloader_requested.store(true, std::memory_order_relaxed);
             continue;
         }
 
-        // Collect characters until the end of the line.
         if (byte != '\n' && byte != '\r') {
             if (rx_length < sizeof(rx_line) - 1)
                 rx_line[rx_length++] = static_cast<char>(byte);
@@ -326,7 +317,6 @@ static void Capture(uint32_t frame_count, bool knobs) {
     }
     capture_state.store(CaptureState::Idle, std::memory_order_relaxed);
 
-    // Header, raw recording, trailer.
     const size_t bytes = frame_count * kChannels * sizeof(float);
     Print("DATA kind=%s frames=%lu channels=%u bytes=%lu crc=%08lx callbacks=%lu max_us=%lu overruns=%lu load=%lu", knobs ? "knobs" : "audio", static_cast<unsigned long>(frame_count), static_cast<unsigned>(kChannels), static_cast<unsigned long>(bytes), static_cast<unsigned long>(Crc32(recording, bytes)), static_cast<unsigned long>(callbacks.load()), static_cast<unsigned long>(max_callback_us.load()), static_cast<unsigned long>(overruns.load()), static_cast<unsigned long>(load_percent.load()));
     Send(recording, bytes);
@@ -334,7 +324,6 @@ static void Capture(uint32_t frame_count, bool knobs) {
 }
 
 static void HandleCommand(const char *line, int32_t sdram_failure) {
-    // Split the command word from its one numeric argument.
     char word[16] = {};
     unsigned long argument = 0;
     const int fields = sscanf(line, "%15s %lu", word, &argument);
@@ -371,7 +360,7 @@ int main() {
     seed.SetAudioSampleRate(daisy::SaiHandle::Config::SampleRate::SAI_48KHZ);
     seed.SetAudioBlockSize(kBlockSize);
 
-    // The volume and tone pots, on the same pins as the main firmware.
+    // The rev 1 board's volume and tone pots.
     daisy::AdcChannelConfig knobs[kKnobCount];
     knobs[kVolumeKnob].InitSingle(daisy::seed::A0);
     knobs[kToneKnob].InitSingle(daisy::seed::A1);
@@ -390,14 +379,12 @@ int main() {
     uint32_t last_blink_ms = 0;
     bool led_on = false;
     while (true) {
-        // Reboot into the Daisy bootloader if asked, for the next upload; does not return.
         if (bootloader_requested.load(std::memory_order_relaxed)) {
             seed.StopAudio();
             daisy::System::Delay(50);
             daisy::System::ResetToBootloader(daisy::System::BootloaderMode::DAISY_INFINITE_TIMEOUT);
         }
 
-        // Report a finished or refused upload.
         if (upload_done.exchange(false, std::memory_order_acquire)) {
             stimulus_frames = upload_frames;
             Print("OK put %lu crc=%08lx", static_cast<unsigned long>(upload_frames), static_cast<unsigned long>(Crc32(stimulus, upload_frames * kChannels * sizeof(float))));
@@ -405,7 +392,6 @@ int main() {
         if (upload_rejected.exchange(false, std::memory_order_relaxed))
             Print("ERR put: frames must be 1 to %lu, with no capture running", static_cast<unsigned long>(kMaxFrames));
 
-        // Run the waiting command, then free the slot for the next.
         if (command_ready.load(std::memory_order_acquire)) {
             HandleCommand(command, sdram_failure);
             command_ready.store(false, std::memory_order_release);

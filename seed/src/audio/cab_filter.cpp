@@ -40,7 +40,6 @@ constexpr CabFilter::Coefficients Design(const StageSpec &spec) {
     const double alpha = Sin(w0) / (2.0 * spec.q);
     const double amplitude = Exp(spec.gain_db / 40.0 * std::numbers::ln10);
 
-    // Unnormalized coefficients for this stage's shape.
     double b0 = 1.0, b1 = 0.0, b2 = 0.0, a0 = 1.0, a1 = 0.0, a2 = 0.0;
     switch (spec.shape) {
     case Shape::HighPass:
@@ -95,7 +94,6 @@ void CabFilter::Process(float *samples, std::size_t frame_count) noexcept {
         const Coefficients &c = kCoefficients[s];
         float z1 = state_[s].z1, z2 = state_[s].z2;
 
-        // Transposed direct form II: one output, then the two state updates.
         for (std::size_t i = 0; i < frame_count; ++i) {
             const float x = samples[i];
             const float y = c.b0 * x + z1;

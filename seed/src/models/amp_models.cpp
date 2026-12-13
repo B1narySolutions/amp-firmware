@@ -8,11 +8,9 @@
 // models/amps.json must list every AmpId exactly once, in order, and every
 // model must have the engine's weight count.
 static constexpr bool ModelsMatchAmpIds() {
-    // The right number of models...
     if (std::size(embedded_a2::kModels) != kAmpCount)
         return false;
 
-    // ...each in its AmpId slot and with the weight count the engine expects.
     for (int i = 0; i < kAmpCount; ++i) {
         const auto &model = embedded_a2::kModels[i];
         if (model.id != static_cast<AmpId>(i + 1) || model.weight_count != A2Lite::kWeights)

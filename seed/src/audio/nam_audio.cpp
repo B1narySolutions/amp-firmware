@@ -21,14 +21,12 @@ bool NamAudio::LoadAmpModel(AmpId amp) {
     cabinet_.Reset();
     cabinet_enabled_ = !AmpIncludesCabinet(amp);
 
-    // Level the model with the amp's trims from models/amps.json.
     input_gain_ = AmpInputGain(amp);
     output_gain_ = AmpOutputGain(amp);
 
     // Free the old model first; the heap can't hold two.
     processor_.ClearModel();
 
-    // Build and prepare the new model; on any failure audio stays in bypass.
     try {
         ready_ = processor_.SetModel(CreateAmpModel(amp), kSampleRate, kBlockSize);
     } catch (...) {
@@ -52,7 +50,6 @@ bool NamAudio::LoadUploadedModel(const float *weights) {
         // check-patterns: allow heap: models are built on the load path, while Process isn't running.
         ready_ = processor_.SetModel(std::make_unique<A2Lite>(weights), kSampleRate, kBlockSize);
     } catch (...) {
-        // Allocation/construction failure must not prevent audio startup.
     }
     return ready_;
 }
@@ -63,7 +60,6 @@ void NamAudio::SetCabinet(bool enabled) {
 }
 
 void NamAudio::Process(const float *input_left, float *output_left, float *output_right, std::size_t frame_count, bool bypass_model) noexcept {
-    // Run the model, or pass the input through if bypassed, not loaded, or the block is too big.
     const bool processed = !bypass_model && ProcessModel(input_left, frame_count);
     const float *source = processed ? output_.data() : input_left;
 
@@ -77,10 +73,8 @@ void NamAudio::Process(const float *input_left, float *output_left, float *outpu
     for (std::size_t i = 0; i < frame_count; ++i)
         output_left[i] = std::isfinite(source[i]) ? source[i] : 0.0f;
 
-    // Apply the volume and tone knobs, in bypass too.
     controls_.Process(output_left, frame_count);
 
-    // Apply output gain and clamp, and copy the mono signal to both channels.
     for (std::size_t i = 0; i < frame_count; ++i) {
         const float sample = ApplyOutputGainAndClamp(output_left[i]);
         output_left[i] = sample;
@@ -96,7 +90,6 @@ bool NamAudio::ProcessModel(const float *input, std::size_t frame_count) noexcep
     for (std::size_t i = 0; i < frame_count; ++i)
         input_[i] = std::isfinite(input[i]) ? input[i] * input_gain_ : 0.0f;
 
-    // Run the model; if it fails, NamAudio::Process passes the input through.
     if (!processor_.Process(input_.data(), output_.data(), frame_count))
         return false;
 

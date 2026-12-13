@@ -59,7 +59,6 @@ size_t Read(uint8_t *data, size_t max_size) {
         StartListening();
     }
 
-    // Empty the ring, as far as the caller has room.
     size_t n = 0;
     uint32_t tail = ring_tail.load(std::memory_order_relaxed);
     while (tail != ring_head.load(std::memory_order_acquire) && n < max_size) {

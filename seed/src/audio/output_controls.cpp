@@ -82,7 +82,6 @@ void OutputControls::Process(float *samples, std::size_t frame_count) noexcept {
     if (frame_count == 0)
         return;
 
-    // Glide the knob positions toward the latest readings.
     const float glide = std::min(1.0f, static_cast<float>(frame_count) * kGlidePerFrame);
     volume_ = Glide(volume_, volume_target_, glide);
     tone_ = Glide(tone_, tone_target_, glide);
