@@ -458,14 +458,14 @@ static void TestCompressor() {
     const int16_t k[5] = {50, 46, 0, 70, 33}; // -30 dBFS, about 4:1, 0.1 ms, 0.31 s, about 0 dB
     const float thr = Compressor::ThresholdDb(50), ratio = Compressor::Ratio(46), makeup = Compressor::MakeupDb(33);
     double worst = 0;
-    for (float level_db : {-45.0f, -30.0f, -20.0f, -10.0f}) {
+    for (float level_db = -45; level_db <= -3; level_db += 1.5f) {
         Compressor c;
         c.Set(true, 0, k);
         auto in = Sine(48000, 220, float(std::pow(10.0, level_db / 20)));
         auto out = Run(c, in);
         const double got = PeakDb(out, 36000, 48000), want = Compressor::CurveDb(level_db, thr, ratio) + makeup;
         worst = std::max(worst, std::fabs(got - want));
-        CHECK(std::fabs(got - want) < 1.0, "comp: %.0f dBFS in -> %.1f dBFS out, curve says %.1f", level_db, got, want);
+        CHECK(std::fabs(got - want) < 0.3, "comp: %.0f dBFS in -> %.1f dBFS out, curve says %.1f", level_db, got, want);
     }
     printf("  Comp: static curve within %.2f dB (threshold %.0f dBFS, %.1f:1)\n", worst, thr, ratio);
     {

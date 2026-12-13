@@ -37,7 +37,7 @@ inline float Log2(float x) {
     const float e = static_cast<float>(static_cast<int>((v.u >> 23) & 0xFF) - 127);
     v.u = (v.u & 0x007FFFFFu) | 0x3F800000u; // mantissa in [1, 2)
     const float m = v.f;
-    return e + (-1.7417939f + (2.8212026f + (-1.4699568f + (0.44717955f - 0.056570851f * m) * m) * m) * m);
+    return e + (-2.5128774f + (4.0701350f + (-2.1206994f + (0.64514372f - 0.081614485f * m) * m) * m) * m);
 }
 
 inline float Sqrt(float x) {
