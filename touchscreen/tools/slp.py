@@ -1,13 +1,14 @@
 """Seed link protocol v1 in Python: framing, CRCs and every message.
 
 Mirrors firmware/main/seed_link_proto/seed_link_proto.c (the C version is the reference; the
-cross-check in tools/test_slp_py.py decodes the C encoder's output and re-encodes it byte for
-byte). Used by tools/mock_seed.py.
+cross-check in tools/test_slp_py.py compares the constants with the C header, decodes the C
+encoder's output and re-encodes it byte for byte). Used by tools/mock_seed.py.
 """
 
 import struct
 import zlib
 
+BAUD = 230400
 VERSION = 1
 MAX_PAYLOAD = 256
 FLAG_ACK_REQ = 0x01

@@ -1,7 +1,8 @@
 #pragma once
 // The touchscreen's effects, for the Seed: GATE, COMP and DRIVE (pedals before the amp), CHORUS,
 // DELAY and REVERB (after it), driven by its knobs (wire ids gate.*, comp.*, ..., 0..100 each).
-// Rig runs them all in the touchscreen's chain order; see docs/EFFECTS.md.
+// Rig runs them all in the touchscreen's chain order. It runs on the Seed
+// because only the Seed has the audio.
 //
 // Built for the Seed's constraints: no allocation, no libDaisy, and no libm (the few exp/sin values
 // come from small approximations in effects.cpp), so the code stays a few KB of flash. The caller

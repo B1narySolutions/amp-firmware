@@ -23,6 +23,11 @@
 
 static const char *TAG = "board";
 
+// board_init() draws in DOUBLE_DIRECT mode, which is only stable with these.
+#if !CONFIG_LCD_RGB_ISR_IRAM_SAFE || !CONFIG_LCD_RGB_RESTART_IN_VSYNC
+#error "sdkconfig is older than sdkconfig.defaults: delete firmware/sdkconfig and build again"
+#endif
+
 #define LCD_PCLK_HZ   (24 * 1000 * 1000)
 #define LCD_HPW       162
 #define LCD_HBP       152
@@ -129,7 +134,7 @@ lv_display_t *board_init(void) {
     // because the S3 has no DMA2D: ~48 ms of a ~50 ms frame, pinning core 0 at ~98 % while a
     // finger is dragging. DOUBLE_DIRECT needs the IRAM-safe RGB ISR, 30-line bounce buffers
     // and restart-in-VSYNC (sdkconfig.defaults) - without them the panel shifted, showed
-    // static, tore and sometimes went black. See docs/HANDOFF.md.
+    // static, tore and sometimes went black.
     const esp_lv_adapter_tear_avoid_mode_t tear = ESP_LV_ADAPTER_TEAR_AVOID_MODE_DOUBLE_DIRECT;
 
     init_i2c();

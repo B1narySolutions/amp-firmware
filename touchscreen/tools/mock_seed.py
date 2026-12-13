@@ -5,7 +5,7 @@ Stands in for the Seed until its firmware speaks the protocol. With the ESP32's 
 switch (SW1) on UART1, the ESP32's Seed link goes to the "USB TO UART" Type-C port, so this
 script talks to the real touchscreen firmware with no extra hardware.
 
-What it does (docs/SEED_LINK_PROTOCOL.md):
+What it does (firmware/main/seed_link_proto/seed_link_proto.h):
   * HELLO as role MOCK_SEED (3) with the Seed's real built-in amp names, HEARTBEAT at 1 Hz,
     PONG, STATUS at 2 Hz and METERS at 30 Hz. STATUS and METERS values are SIMULATED; the role
     tells the ESP32 so it labels them MOCK.
@@ -263,7 +263,7 @@ class MockSeed:
         failed = m["kind"] == slp.MODEL_UPLOADED and m["hash"] not in self.uploads
         flags = slp.STATUS_AUDIO_RUNNING | slp.STATUS_HAS_TUNER | (slp.STATUS_BYPASS if m["kind"] == slp.MODEL_BYPASS else 0) \
             | (slp.STATUS_MODEL_FAILED if failed else 0)
-        # SIMULATED load: A2-Lite measures about 55 % on the real Seed (docs/performance.md there).
+        # SIMULATED load: A2-Lite measures about 55 % on the real Seed (seed/docs/performance.md).
         avg = 553 + self.rnd.randrange(-5, 6) if m["kind"] != slp.MODEL_BYPASS else 3
         return slp.pack_status(avg, avg + 9, 0, m["kind"], m["builtin_id"], m["hash"], flags, self.applied_snapshot)
 
@@ -349,7 +349,7 @@ def key_pressed():
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", default="COM7")
-    ap.add_argument("--baud", type=int, default=1000000)
+    ap.add_argument("--baud", type=int, default=slp.BAUD)
     ap.add_argument("--events", help="append JSON lines of events here (for scripted tests)")
     ap.add_argument("--no-table", action="store_true", help="print events instead of the live table")
     ap.add_argument("--seconds", type=float, default=0, help="exit after this long (0 = run until q)")

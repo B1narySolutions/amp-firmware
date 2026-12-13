@@ -22,9 +22,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-# The realtime-nam-seed3 checkout (read only). SEED_REPO overrides the default layout, e.g.
-# SEED_REPO=~/amp/ref-seed3 on a Mac. No bytecode is written into it.
-SEED = Path(os.environ.get("SEED_REPO") or ROOT.parent / "reference" / "realtime-nam-seed3").expanduser()
+SEED = ROOT.parent / "seed"
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(SEED / "scripts"))
 import convert_a2  # noqa: E402

@@ -8,8 +8,7 @@
 // The touchscreen link: the ESP32 touchscreen selects the amp, bypass, effects
 // and master volume/mute, uploads SD amp profiles and runs the tuner, and gets
 // the DSP load, IN/OUT peaks and tuner readings back. The protocol and its
-// receiver are ../touchscreen/firmware/main/seed_link_proto/ (its
-// docs/SEED_LINK_PROTOCOL.md).
+// receiver are ../touchscreen/firmware/main/seed_link_proto/.
 namespace touchscreen_link {
 // What the touchscreen's messages act on. The functions are called from Poll.
 struct Handlers {

@@ -5,6 +5,9 @@
 #   bash tools/amp_sim/run.sh /dev/cu.usbmodemXXXX --input guitar.wav --seconds 120
 #   bash tools/amp_sim/run.sh --demo                 before/after clips of every amp knob, measured
 #
+# More options: --input takes a 48 kHz WAV instead of the simulated guitar; --no-speakers only records.
+# Start with the Mac's volume low.
+#
 # Setup: touchscreen SW1 on UART1 and its "USB TO UART" port plugged into the Mac (that's where
 # its link goes on UART1). Rocco's realtime-nam-seed3 is cloned at the commit the Seed build uses
 # (seed3-link-firmware/build.sh) into build/amp-sim/ and never changed. Output: the console, the

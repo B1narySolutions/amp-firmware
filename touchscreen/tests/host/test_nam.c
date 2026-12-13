@@ -49,15 +49,18 @@ static char *replace(const char *text, const char *from, const char *to) {
 }
 
 static void golden(const char *amp, int *ran) {
-    char path[512], gpath[512];
+    char path[512], gpath[512], npath[512];
     snprintf(path, sizeof(path), "%s/models/download/%s-a2-container.nam", REPO_ROOT, amp);
     snprintf(gpath, sizeof(gpath), "%s/models/golden/%s.a2l", REPO_ROOT, amp);
-    size_t n, gn;
+    snprintf(npath, sizeof(npath), "%s/models/golden/%s.name", REPO_ROOT, amp);
+    size_t n, gn, nn;
     char *json = read_file(path, &n);
     char *gold = read_file(gpath, &gn);
-    if (!json || !gold) {
+    char *name = read_file(npath, &nn);
+    if (!json || !gold || !name) {
         free(json);
         free(gold);
+        free(name);
         return;
     }
     (*ran)++;
@@ -67,14 +70,12 @@ static void golden(const char *amp, int *ran) {
     if (e != NAM_OK) fprintf(stderr, "  %s: %s\n", amp, reason);
     CHECK_EQ(gn, sizeof(s_model.weights));
     CHECK(gn == sizeof(s_model.weights) && memcmp(gold, s_model.weights, gn) == 0);
-    // Only the Fender file carries metadata.name (in the container); the others have none, and
-    // the device falls back to the file name.
-    if (strcmp(amp, "Fender") == 0) CHECK(strcmp(s_model.name, "SLAMMIN_FNDR_DUOVERB_V_V5_CRANKED") == 0);
-    else CHECK(s_model.name[0] == '\0');
+    CHECK(strcmp(s_model.name, name) == 0);
 
     // Rejects built from the real file, one change each. The files are compact JSON, and the
     // first match of each pattern is inside the Lite submodel (it comes first). The container's
-    // own "version" is never checked by convert_a2.py, hence the longer version pattern.
+    // own "version" is never checked by convert_a2.py, hence the longer version pattern. Files
+    // order their keys differently, so a pattern may be missing from one; Fender's has them all.
     struct { const char *from, *to; nam_err_t want; } cases[] = {
         { "\"model\":{\"version\":\"0.7.0\"", "\"model\":{\"version\":\"0.5.4\"", NAM_ERR_VERSION },
         { "\"max_value\":0.5", "\"max_value\":0.25", NAM_ERR_CONTAINER },
@@ -86,7 +87,7 @@ static void golden(const char *amp, int *ran) {
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         char *m = replace(json, cases[i].from, cases[i].to);
-        CHECK(m != NULL);
+        CHECK(m != NULL || strcmp(amp, "Fender") != 0);
         if (!m) continue;
         nam_err_t got = load_text(m, reason);
         CHECK_EQ(got, cases[i].want);
@@ -94,6 +95,7 @@ static void golden(const char *amp, int *ran) {
     }
     free(json);
     free(gold);
+    free(name);
 }
 
 void test_nam(void) {
@@ -101,6 +103,8 @@ void test_nam(void) {
     golden("Fender", &ran);
     golden("Vox", &ran);
     golden("Marshall", &ran);
+    golden("Princeton", &ran);
+    golden("Randall", &ran);
     if (!ran) printf("(golden models not downloaded: run tools/golden_pack.py) ");
 
     char reason[96];

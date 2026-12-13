@@ -48,7 +48,8 @@ target_link_libraries(seed_sim PRIVATE slp)
 target_compile_options(seed_sim PRIVATE ${WARN} ${SAN})
 set_property(TARGET seed_sim PROPERTY C_STANDARD 11)
 
-# Prints the hex examples used in docs/SEED_LINK_PROTOCOL.md.
+# Prints one encoded frame per message type (tools/test_slp_py.py checks them against
+# wire_examples.txt).
 add_executable(slp_examples examples.c)
 target_link_libraries(slp_examples PRIVATE slp)
 target_compile_options(slp_examples PRIVATE ${WARN} ${SAN})

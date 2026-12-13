@@ -2,7 +2,7 @@
  * TONE3000 A2 .nam files -> the Seed's packed A2-Lite weights. Pure C99, no allocation, no
  * ESP-IDF, so the host tests run the exact code the ESP32 runs.
  *
- * A port of realtime-nam-seed3/scripts/convert_a2.py (the authority): extract() for an A2
+ * A port of seed/scripts/convert_a2.py (the authority): extract() for an A2
  * SlimmableContainer (the max_value == 0.5 submodel), validate(), to_float32(),
  * check_head_scale() and pack(). Accept/reject decisions follow Python's semantics, including
  * its equality rules (1 == 1.0 == true, dict key order irrelevant, last duplicate key wins).

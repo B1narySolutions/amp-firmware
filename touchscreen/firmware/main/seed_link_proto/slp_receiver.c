@@ -1,13 +1,9 @@
 /*
- * slp_receiver: see slp_receiver.h. Behaviour follows docs/SEED_LINK_PROTOCOL.md section 3.
+ * slp_receiver: see slp_receiver.h. The behaviour is specified in seed_link_proto.h.
  */
 #include "slp_receiver.h"
 
 #include <string.h>
-
-#define HELLO_PERIOD_MS     500
-#define HEARTBEAT_PERIOD_MS 1000
-#define LINK_TIMEOUT_MS     3000
 
 static void send(slp_receiver_t *r, uint8_t type, const uint8_t *p, size_t len) {
     uint8_t wire[SLP_MAX_ENCODED];
@@ -200,16 +196,16 @@ void slp_rx_feed(slp_receiver_t *r, const uint8_t *data, size_t len) {
 void slp_rx_poll(slp_receiver_t *r) {
     const uint32_t now = r->cfg.now_ms(r->cfg.ctx);
     // Link loss: keep the current sound (never jump to defaults), announce ourselves again.
-    if (r->peer_heard && now - r->last_rx_ms > LINK_TIMEOUT_MS) set_link(r, false);
+    if (r->peer_heard && now - r->last_rx_ms > SLP_LINK_TIMEOUT_MS) set_link(r, false);
     if (!r->peer_heard && (int32_t)(now - r->next_hello_ms) >= 0) {
         send_hello(r);
-        r->next_hello_ms = now + HELLO_PERIOD_MS;
+        r->next_hello_ms = now + SLP_HELLO_PERIOD_MS;
     }
     if ((int32_t)(now - r->next_heartbeat_ms) >= 0) {
         const slp_heartbeat_t hb = { now, r->dec.frames_ok, slp_decoder_errors(&r->dec) };
         uint8_t p[12];
         send(r, SLP_HEARTBEAT, p, slp_heartbeat_pack(&hb, p, sizeof(p)));
-        r->next_heartbeat_ms = now + HEARTBEAT_PERIOD_MS;
+        r->next_heartbeat_ms = now + SLP_HEARTBEAT_PERIOD_MS;
     }
 }
 

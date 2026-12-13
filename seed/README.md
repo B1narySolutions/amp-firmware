@@ -41,9 +41,7 @@ drive before the amp, chorus, delay and reverb after it) and its tuner page
 `../touchscreen/firmware/main/seed_link_proto`, compiled unchanged, so both ends always match. Without a
 touchscreen the firmware plays as it would without the link.
 
-The link runs at 230400 baud: the amp board's 10k series resistors (R8, R9) are fine to 230400 and not
-faster. Wiring to the touchscreen's H3: J3 1 GND to H3 2, J3 2 (TX, the Seed's) to H3 3 (the
-touchscreen's RX), J3 3 (RX) to H3 4 (its TX); the touchscreen's SW1 on UART2. The cabinet EQ keeps each
+`python ../touchscreen/tools/lab_day.py` prints the wiring and checks the link. The cabinet EQ keeps each
 amp's default; the touchscreen's CAB switch is ignored.
 
 ## Upload and play
@@ -227,17 +225,7 @@ The same low-pass rounds the edges of a clipped waveform.
 
 ## Development
 
-| Command | Purpose |
-| --- | --- |
-| `make` | Build firmware and embed all five models. |
-| `make test` | Compare against upstream NAM and run sanitized host audio tests. |
-| `make viz` | Render the figures above to `build/viz/` (sets up `.venv/` on first run). |
-| `make viz-docs` | Render the figures and copy the ones above to `docs/images/`. |
-| `make hwtest` | Measure the board through a loopback cable (SNR, noise, distortion, response, latency, dropouts) and recheck the main firmware; see [docs/hardware-tests.md](docs/hardware-tests.md). |
-| `make clean` | Remove build outputs; keep downloaded models and dependencies. |
-| `make format` | Format C/C++ source in `src/` and `tests/`. |
-| `make compiledb` | Generate the clangd compilation database. |
-| `make help` | List commands. |
+`make help` lists the commands. `make check` runs every check that needs no hardware.
 
 Formatting and clangd setup require `clang-format` and `compiledb`
 (`brew install clang-format compiledb` on macOS).

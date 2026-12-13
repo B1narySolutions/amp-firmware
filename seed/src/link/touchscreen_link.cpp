@@ -30,17 +30,16 @@ static std::atomic<float> out_peak{0.0f};
 static std::atomic<uint32_t> clip_count{0};
 static_assert(std::atomic<float>::is_always_lock_free, "Audio atomics must be lock-free");
 
-// The tuner (../touchscreen/seed-dsp/tuner, its docs/TUNER.md): while the touchscreen's tuner page is open, the audio
+// The tuner (../touchscreen/seed-dsp/tuner): while the touchscreen's tuner page is open, the audio
 // callback feeds the guitar's input to the detector and the main loop sends its reading 20 times
-// a second. The page repeats its state each second; without it for 2.5 s (a touchscreen reset, a
-// pulled cable) the tuner stops and its mute lifts, so the amp can't stay silent.
+// a second. It stops if the page goes quiet for SLP_TUNER_TIMEOUT_MS.
 static tuner::Detector tuner_detector; // about 50 KB
 static_assert(static_cast<double>(tuner::Detector::kRate) == NamAudio::kSampleRate, "The tuner is designed for another sample rate");
 static std::atomic<bool> tuner_feed{false}; // the audio callback pushes input to the detector
 static std::atomic<bool> tuner_mute{false}; // silence the output while tuning
 static bool tuner_running = false;          // main loop
 static uint32_t tuner_heard_ms = 0;         // the last SET_TUNER, main loop
-static constexpr uint32_t kTunerTimeoutMs = 2500;
+static_assert(SLP_TUNER_TIMEOUT_MS > 2 * SLP_TUNER_REPEAT_MS, "One lost SET_TUNER must not stop the tuner");
 static constexpr uint32_t kTunerPeriodMs = 50;
 // The Seed's real audio rate: libDaisy's PLL3 (16 MHz / 6 * 295 / 16 = 49.167 MHz) through the
 // SAI's divide by 1024 is 48014.3 Hz, not the 48000 it reports. Pitches read 0.52 cents flat
@@ -108,11 +107,14 @@ static void OnTuner(void *, bool on, bool mute) {
 }
 
 static void StopTunerIfAbandoned() {
-    if (tuner_running && daisy::System::GetNow() - tuner_heard_ms > kTunerTimeoutMs) {
+    if (tuner_running && daisy::System::GetNow() - tuner_heard_ms > SLP_TUNER_TIMEOUT_MS) {
         daisy::DaisySeed::PrintLine(">>> tuner off (the touchscreen stopped asking)");
         OnTuner(nullptr, false, false);
     }
 }
+
+// The rig keeps its own copy of the protocol's effect ids.
+static_assert(fx::Rig::kGate == int{SLP_FX_GATE} && fx::Rig::kComp == int{SLP_FX_COMP} && fx::Rig::kDrive == int{SLP_FX_DRIVE} && fx::Rig::kAmp == int{SLP_FX_AMP} && fx::Rig::kChorus == int{SLP_FX_CHORUS} && fx::Rig::kDelay == int{SLP_FX_DELAY} && fx::Rig::kReverb == int{SLP_FX_REVERB});
 
 // The effects, their knobs and the chain order, from the touchscreen's full UI. The rig ignores
 // the effects it doesn't run, the cabinet among them: the cabinet EQ keeps each amp's default

@@ -11,8 +11,6 @@ folder onto Netlify to host it). Try: tap a knob to open the slider, tap a
 chip once to select it and again to toggle bypass, and drag a chip to reorder
 the chain.
 
-**New here (or a new Claude session)? Read `docs/HANDOFF.md` first.**
-
 ## The two interactions the sponsor asked for
 
 1. **The multipurpose slider.** Tapping any knob never adjusts it directly —
@@ -25,31 +23,6 @@ the chain.
    open* chip toggles it between on and bypassed. Drag a chip (past a small
    move threshold, so it doesn't fight with a tap) to reorder the chain —
    the effect keeps its on/bypass state wherever it lands.
-
-## What's in this folder
-
-```
-lvgl_pro/          LVGL Editor (Pro/XML) project — open this folder in the editor
-  project.xml        target + 1024x600 display config
-  globals.xml        palette, per-effect colors, shared fonts/subjects
-  components/        effect_chip, knob_ring, vertical_slider, top_bar, bottom_bar
-  screens/           main_screen.xml — assembles all of the above
-
-firmware/          ESP-IDF component — the actual working implementation
-  main/
-    app_main.c         entry point
-    board_init.c/.h    display + touch bring-up (⚠ see VERIFY notes inside)
-    ui/
-      ui_main.c/.h            builds the screen, owns app-level state
-      ui_effects_data.c/.h    the 12 effects, their knobs, colors, model options
-      ui_effect_chip.c/.h     chip widget: tap-to-cycle + drag-to-reorder
-      ui_knob.c/.h            the read-only arc "knob" that opens the slider
-      ui_vertical_slider.c/.h the shared slider popup
-      ui_theme.h              color palette shared with the XML side
-
-docs/
-  HANDOFF.md         current state, what's stubbed, what to do next
-```
 
 ## Why two implementations of the same screen
 
@@ -69,12 +42,8 @@ of the exported structure, not in XML. So:
   and flash; treat the XML as the visual-editing front end for it, not as a
   separate parallel version.
 
-I derived the XML tag names and `project.xml`/`globals.xml` schema from
-LVGL's published docs rather than from hands-on testing in the actual
-Editor app (I don't have it installed in this environment) — if a tag name
-doesn't match what your installed version expects, the fix is almost
-certainly a rename, not a redesign. The hand-written C in `firmware/` has no
-such dependency and is what I'd trust first.
+The XML was written from LVGL's published docs and never opened in the Editor, so a tag name may
+need fixing there. Trust the C first.
 
 ## Building
 
@@ -89,8 +58,7 @@ idf.py -p COMx flash
 
 Use the board's **"USB"** Type-C port (native USB; Device Manager shows "USB Serial Device").
 The console and the `DIAG` line are there too. The "USB TO UART" port carries the link to the
-Daisy Seed (or to the simulated Seed on a PC), depending on the UART switch SW1: see
-`docs/HANDOFF.md`. Read the console without the interactive monitor:
+Daisy Seed (or to the simulated Seed on a PC), depending on the UART switch SW1. Read the console without the interactive monitor:
 
 ```
 python tools/capture_log.py --port COMx --seconds 30 --out logs/run.txt
@@ -101,17 +69,23 @@ Waveshare's official ESP-IDF example for the ESP32-S3-Touch-LCD-7B
 (github.com/waveshareteam/ESP32-S3-Touch-LCD-7B, `17_lvgl_v9_demo`): pins, RGB
 timings, GT911 reset sequence, IO expander at 0x24 (backlight PWM + battery ADC).
 
-Host tests (protocol, `.nam` converter, Seed-side receiver; needs Visual Studio Build Tools):
-`powershell -File toolsun_host_tests.ps1`.
+Host tests: `bash tools/run_host_tests.sh` on macOS and Linux, or
+`powershell -File tools\run_host_tests.ps1` on Windows (needs Visual Studio Build Tools).
 
 ## The Daisy Seed link
 
-The touchscreen drives the Daisy Seed3 (Neural Amp Modeler) over UART: every audio action goes
-through `rig_state` and out as compact binary frames; the Seed reports DSP load, the active model
-and IN/OUT peak meters back. TONE3000 A2 amp profiles on the microSD card (`/nam/*.nam`) are
-converted on the ESP32 and uploaded to the Seed. Start with `docs/SEED_LINK_STATUS.md`; the
-protocol is `docs/SEED_LINK_PROTOCOL.md` and the Seed owner's guide is
-`docs/SEED_INTEGRATION_GUIDE.md`.
+The touchscreen drives the Seed over a UART, and the Seed reports its DSP load, active model and IN/OUT
+peaks back. The protocol is specified in `firmware/main/seed_link_proto/seed_link_proto.h`. TONE3000 A2
+amp profiles on the microSD card (`/nam/*.nam`) are converted on the ESP32 and uploaded to the Seed.
+`python tools/lab_day.py` prints the wiring and checks the link.
+
+## Tuner
+
+**Tuner** in the bottom bar appears when the Seed has one. The Seed finds the pitch
+(`seed-dsp/tuner.h`) and the touchscreen shows it: green within 3 cents, amber within 15, red beyond.
+
+![In tune](docs/images/tuner_in_tune.png)
+![Sharp](docs/images/tuner_sharp.png)
 
 ## Test Mode
 

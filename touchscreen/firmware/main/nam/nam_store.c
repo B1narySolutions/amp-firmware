@@ -30,6 +30,8 @@ static const char *TAG = "nam_store";
 // The scan index: what each .nam file was the last time it was seen, keyed by name, size and
 // modification time. An unchanged file then needs no read or hash at all: a good one goes
 // straight to its cache file, a rejected one straight to its reason. Lines are
+// A scan trusts this index for a file whose name, size and modification time are unchanged, so it
+// misses new content with the same three.
 // "name<TAB>size<TAB>mtime<TAB>sha256 hex<TAB>reason (empty if accepted)".
 typedef struct {
     char name[96];

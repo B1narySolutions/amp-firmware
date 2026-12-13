@@ -1,6 +1,6 @@
 // Seed link: the UART transport behind seed_link.h. One FreeRTOS task owns the UART and all
 // protocol state; other tasks only copy the stats (under a spinlock) or wake the task through
-// its UART event queue. Protocol: docs/SEED_LINK_PROTOCOL.md.
+// its UART event queue. Protocol: seed_link_proto/seed_link_proto.h.
 #include "seed_link.h"
 
 #include <stdio.h>
@@ -26,18 +26,18 @@
 
 static const char *TAG = "seed_link";
 
-#define HELLO_PERIOD_US       500000
-#define HEARTBEAT_PERIOD_US   1000000
-#define LINK_TIMEOUT_US       3000000
+#define HELLO_PERIOD_US       (SLP_HELLO_PERIOD_MS * 1000)
+#define HEARTBEAT_PERIOD_US   (SLP_HEARTBEAT_PERIOD_MS * 1000)
+#define LINK_TIMEOUT_US       (SLP_LINK_TIMEOUT_MS * 1000)
 #define SNAPSHOT_PERIOD_US    5000000
 #define METERS_STALE_US       1000000
 #define SNAPSHOT_CONFIRM_US   700000   // STATUS comes at 2 Hz; allow one period plus slack
 #define RESYNC_MIN_GAP_US     1000000
 #define COALESCE_MS           10
 // The UART driver puts its rings in internal RAM (CONFIG_UART_ISR_IN_IRAM), which is scarce:
-// 2 KB of RX is 20 ms of line time at 1 Mbaud, and the task drains it every few ms.
+// 2 KB of RX is about 90 ms of line time, and the task drains it every few ms.
 #define RX_RING               2048
-#define TX_RING               0      // writes block until queued in the FIFO; a snapshot takes ~4 ms
+#define TX_RING               0      // writes block until queued in the FIFO; a snapshot takes ~17 ms
 #define EVENT_QUEUE_LEN       12
 #define UP_WINDOW             4        // MODEL_CHUNKs in flight
 #define UP_CHUNK_TIMEOUT_US   150000
@@ -51,10 +51,14 @@ enum { UP_IDLE, UP_BEGIN, UP_CHUNKS, UP_COMMIT };
 #define TASK_CORE             0
 #define EVT_RIG_CHANGED       (UART_EVENT_MAX + 1)  // posted into the UART event queue by rig_state
 #define EVT_PING              (UART_EVENT_MAX + 2)
-#define TUNER_REPEAT_US       1000000  // SET_TUNER again while on; the Seed gives up after 2.5 s
+#define TUNER_REPEAT_US       (SLP_TUNER_REPEAT_MS * 1000)
 #define TUNER_FRESH_US        300000   // readings come at 20 Hz
 
 #if CONFIG_SEED_LINK_ENABLE
+// Without it, refilling the display starves the receive interrupt and bytes are lost.
+#if !CONFIG_UART_ISR_IN_IRAM
+#error "sdkconfig is older than sdkconfig.defaults: delete firmware/sdkconfig and build again"
+#endif
 #define LINK_UART ((uart_port_t)CONFIG_SEED_LINK_UART_NUM)
 #endif
 
@@ -776,7 +780,7 @@ void seed_link_init(void) {
     L->boot_id = esp_random();
 
     const uart_config_t cfg = {
-        .baud_rate = CONFIG_SEED_LINK_BAUD,
+        .baud_rate = SLP_BAUD,
         .data_bits = UART_DATA_8_BITS,
         .parity = UART_PARITY_DISABLE,
         .stop_bits = UART_STOP_BITS_1,
@@ -788,7 +792,7 @@ void seed_link_init(void) {
     ESP_ERROR_CHECK(uart_set_pin(LINK_UART, CONFIG_SEED_LINK_TX_GPIO, CONFIG_SEED_LINK_RX_GPIO,
                                  UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE));
     snprintf(s_transport, sizeof(s_transport), "UART%d %d baud, TX %d / RX %d", CONFIG_SEED_LINK_UART_NUM,
-             CONFIG_SEED_LINK_BAUD, CONFIG_SEED_LINK_TX_GPIO, CONFIG_SEED_LINK_RX_GPIO);
+             SLP_BAUD, CONFIG_SEED_LINK_TX_GPIO, CONFIG_SEED_LINK_RX_GPIO);
 
     rig_set_notify(on_rig_changed);
     // Stack in PSRAM to spare internal RAM (about 60 KB minimum free is all the display leaves);

@@ -64,12 +64,12 @@ jobs:
           bash scripts/install.sh
           arm-none-eabi-g++ --version | grep -q ' 15\.3\.1 ' || { echo "PATH finds $(command -v arm-none-eabi-g++), not 15.3.1" >&2; exit 1; }
 
-      # Same version as the Makefile's CLANG_FORMAT_VERSION. The runner image
-      # has its own clang-format, so check which one PATH finds.
+      # The runner image has its own clang-format, so check which one PATH finds.
       - name: Install clang-format
         run: |
-          pipx install clang-format==23.1.3
-          clang-format --version | grep -q ' 23\.1\.3' || { echo "PATH finds $(command -v clang-format), not 23.1.3" >&2; exit 1; }
+          version=$(make -s clang-format-version)
+          pipx install "clang-format==$version"
+          clang-format --version | grep -qF " $version" || { echo "PATH finds $(command -v clang-format), not $version" >&2; exit 1; }
 
       # The models are T3K-licensed: download them fresh for this run's build
       # and tests, and never cache them or upload anything built from them.
@@ -84,7 +84,7 @@ jobs:
         run: make check-comment-only BASE=origin/${{ github.base_ref }}
 
   # The touchscreen's link protocol, and the effects and tuner the Seed runs,
-  # tested on this machine with AddressSanitizer and UBSan.
+  # tested on this machine with AddressSanitizer and UBSan, and the docs check.
   touchscreen-tests:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -94,10 +94,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Install Ninja
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build
+      - name: References in the docs
+        run: python3 -B ../scripts/check_docs.py
 
       - name: Link protocol, model loader and tuner page tests
         run: bash tools/run_host_tests.sh

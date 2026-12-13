@@ -3,8 +3,9 @@
  *
  * Pure C99. No malloc, no OS, no ESP-IDF or libDaisy dependency, so the same two files
  * (seed_link_proto.h/.c) build in the ESP32 firmware, in the host unit tests and in the Seed's
- * C++20 firmware unchanged. The full specification, with byte layouts and hex examples, is
- * docs/SEED_LINK_PROTOCOL.md in the esp32-touchscreen-ui repo.
+ * C++20 firmware unchanged. This header is the specification; tests/host/wire_examples.txt has
+ * the exact bytes of one frame per message type, and tools/test_slp_py.py fails if they change.
+ * tools/slp.py is the same protocol in Python.
  *
  * Wire format: every frame is COBS-encoded and sent between two 0x00 bytes (0x00, COBS data,
  * 0x00). Empty frames between delimiters are ignored. Decoded:
@@ -13,7 +14,26 @@
  *
  * Little-endian. CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF) over header and payload.
  * Anything that fails to decode is counted and dropped; the decoder resynchronises on the next
- * 0x00, so line noise and the ESP32's boot banner are harmless.
+ * 0x00, so line noise and the ESP32's boot banner are harmless. A valid frame of an unknown type is
+ * ignored, so either end can add messages.
+ *
+ * Payloads are the message structs' fields in order, packed with no padding. Text is fixed width
+ * and NUL-padded. A struct with a count sends only that many entries.
+ *
+ * Behaviour:
+ * - Handshake: each side sends HELLO until it hears one. After that it answers a peer's HELLO
+ *   only if its boot_id is new (first contact, or the peer rebooted and lost its state).
+ * - State messages (SET_*, SELECT_MODEL) are idempotent and not acknowledged: the latest wins, and
+ *   the next snapshot repairs a lost one.
+ * - A snapshot is the complete state between SNAPSHOT_BEGIN and SNAPSHOT_END. The Seed applies each
+ *   frame as it arrives. If END's count matches, it reports the id in STATUS; if the id lags, the
+ *   ESP32 sends another snapshot.
+ * - Mute is sent at once, never coalesced with other changes.
+ * - On link loss the Seed keeps its last state: no muting and no defaults.
+ * - Model upload: MODEL_BEGIN, then MODEL_CHUNKs in any order (a repeat is harmless), then
+ *   MODEL_COMMIT. The Seed checks the CRC32 and answers MODEL_RESULT. Storing a model doesn't
+ *   switch to it; SELECT_MODEL does. After a reboot the Seed holds none, says so with
+ *   SLP_STATUS_MODEL_FAILED, and the ESP32 uploads it again.
  */
 #ifndef SEED_LINK_PROTO_H
 #define SEED_LINK_PROTO_H
@@ -25,6 +45,19 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+// UART, 8N1, no flow control, 3.3 V. 230400 is the most the amp board carries: its 10k series
+// resistors on TX and RX (R8, R9) with about 60 pF are fine to there and not faster.
+#define SLP_BAUD           230400
+
+// Link timing, the same on both ends.
+#define SLP_HELLO_PERIOD_MS      500
+#define SLP_HEARTBEAT_PERIOD_MS  1000
+#define SLP_LINK_TIMEOUT_MS      3000  // no valid frame for this long: the link is lost
+// The ESP32 repeats SET_TUNER while its tuner page is open. A Seed that stops hearing it turns the
+// tuner off and lifts its mute, so a touchscreen reset or a pulled cable can't leave the amp silent.
+#define SLP_TUNER_REPEAT_MS      1000
+#define SLP_TUNER_TIMEOUT_MS     2500
 
 #define SLP_VERSION        1
 #define SLP_HEADER_LEN     6

@@ -3,7 +3,7 @@
 #include <stdint.h>
 
 // ESP32-S3 <-> Daisy Seed ("SEED3", running NAM) link over UART, protocol v1
-// (docs/SEED_LINK_PROTOCOL.md). Test Mode, the DIAG line and the IN/OUT meters read everything
+// (seed_link_proto/seed_link_proto.h). Test Mode, the DIAG line and the IN/OUT meters read everything
 // through seed_link_get_stats(); audio state reaches the Seed through rig_state, which wakes
 // the link task on every change. Nothing here blocks: callers in the LVGL task only copy
 // counters or raise flags.
@@ -51,7 +51,7 @@ void seed_link_get_stats(seed_link_stats_t *out);
 // Requests a ping; rtt_ms updates when the reply arrives. Returns false if not connected.
 bool seed_link_ping(void);
 void seed_link_reset_counters(void);
-// Human-readable transport description for Test Mode, e.g. "UART0 1000000 baud, GPIO43/44".
+// Human-readable transport description for Test Mode, e.g. "UART0 230400 baud, TX 43 / RX 44".
 const char *seed_link_transport(void);
 
 // The Seed's built-in models, as announced in its HELLO (AmpId order). Returns the count copied.
@@ -68,7 +68,7 @@ int seed_link_get_builtins(seed_link_builtin_t *out, int max, uint32_t *version)
 // the effects' own settings; showing them again sends those.
 void seed_link_set_effects_hidden(bool hidden);
 
-// Tuner (docs/TUNER.md): the Seed hears the guitar and sends its pitch; this side only shows it.
+// Tuner: the Seed hears the guitar and sends its pitch; this side only shows it.
 // seed_link_set_tuner (any task): the tuner page opened (on) or closed. The link sends it at once
 // and repeats it each second while on; a Seed that stops hearing it turns its tuner off and
 // unmutes after 2.5 s.

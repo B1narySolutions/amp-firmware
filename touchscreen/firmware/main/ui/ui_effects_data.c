@@ -15,7 +15,7 @@ static const ui_knob_def_t k_delay[]   = { {"time","TIME"}, {"feedback","FEEDBAC
 static const ui_knob_def_t k_reverb[]  = { {"decay","DECAY"}, {"predelay","PRE-DELAY"}, {"tone","TONE"}, {"mix","MIX"} };
 static const ui_knob_def_t k_cab[]     = { {"lowcut","LOW CUT"}, {"highcut","HIGH CUT"}, {"level","LEVEL"} };
 
-// The Seed's built-in NAM amps, in its AmpId order (realtime-nam-seed3/models/amps.json); the
+// The Seed's built-in NAM amps, in its AmpId order (seed/models/amps.json); the
 // Seed's HELLO supplies the live names when connected. Amp profiles imported from the SD card
 // are appended at run time (rig/amp_models.c). Each model loads its knobs at the capture's own
 // setting: 50 everywhere, Fender Bright off (see ui_knob_label for what each knob is per amp).

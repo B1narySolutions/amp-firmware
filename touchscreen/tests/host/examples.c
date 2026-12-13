@@ -1,5 +1,5 @@
-// Prints one real encoded frame per message type, in the form docs/SEED_LINK_PROTOCOL.md uses.
-// The spec's hex examples are copied from this output, so they always match the code.
+// Prints one real encoded frame per message type. wire_examples.txt is this output, committed:
+// tools/test_slp_py.py fails if the bytes on the wire ever change.
 #include <stdio.h>
 #include <string.h>
 #include "seed_link_proto.h"
@@ -41,7 +41,12 @@ int main(void) {
 
     slp_ping_t ping = { 42, 123456789 };
     n = slp_ping_pack(&ping, p, sizeof(p));
-    show("PING (seq 18): token 42, t_send_us 123456789 (PONG echoes the same payload)", SLP_PING, 18, 0, p, n);
+    show("PING (seq 18): token 42, t_send_us 123456789", SLP_PING, 18, 0, p, n);
+
+    show("PONG (seq 18): the PING's payload, unchanged", SLP_PONG, 18, 0, p, n);
+
+    const char log[] = "hello";
+    show("LOG (seq 19): UTF-8 text, not terminated", SLP_LOG, 19, 0, (const uint8_t *)log, sizeof(log) - 1);
 
     slp_set_params_t sp = { .count = 2, .params = { { 0x0500, 58 }, { 0x0503, 66 } } };
     n = slp_set_params_pack(&sp, p, sizeof(p));
@@ -79,6 +84,14 @@ int main(void) {
     n = slp_meters_pack(&me, p, sizeof(p));
     show("METERS (seq 41): input -18.3 dBFS, output -6.2 dBFS, 0 clips", SLP_METERS, 41, 0, p, n);
 
+    slp_set_tuner_t ts = { 1, 1 };
+    n = slp_set_tuner_pack(&ts, p, sizeof(p));
+    show("SET_TUNER (seq 42): tuner page open, output muted", SLP_SET_TUNER, 42, 0, p, n);
+
+    slp_tuner_t tn = { 82407, -2350, 97 };
+    n = slp_tuner_pack(&tn, p, sizeof(p));
+    show("TUNER (seq 43): 82.407 Hz (low E), -23.5 dBFS, clarity 97", SLP_TUNER, 43, 0, p, n);
+
     slp_model_begin_t mb = { 1, 1871, 7484, 0x9C3A5E21, "My TONE3000 Amp" };
     n = slp_model_begin_pack(&mb, p, sizeof(p));
     show("MODEL_BEGIN (seq 50, ack requested): transfer 1, 1871 weights, 7484 bytes, CRC32 0x9C3A5E21",
@@ -93,6 +106,14 @@ int main(void) {
     slp_ack_t ack = { SLP_MODEL_CHUNK, 51, SLP_OK };
     n = slp_ack_pack(&ack, p, sizeof(p));
     show("ACK from the Seed (seq 60): MODEL_CHUNK seq 51 OK", SLP_ACK, 60, 0, p, n);
+
+    slp_model_end_t commit = { 1, 0, 0 };
+    n = slp_model_end_pack(&commit, p, sizeof(p));
+    show("MODEL_COMMIT (seq 52): transfer 1", SLP_MODEL_COMMIT, 52, 0, p, n);
+
+    slp_model_end_t abandon = { 1, SLP_ERR_TIMEOUT, 0 };
+    n = slp_model_end_pack(&abandon, p, sizeof(p));
+    show("MODEL_ABORT (seq 53): transfer 1, timed out", SLP_MODEL_ABORT, 53, 0, p, n);
 
     slp_model_end_t res = { 1, SLP_OK, 0x9C3A5E21 };
     n = slp_model_end_pack(&res, p, sizeof(p));

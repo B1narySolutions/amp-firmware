@@ -18,6 +18,10 @@
 // the volume pot (strongest at low volume), Vox Cut the power amp's top cut, Marshall Presence the
 // power amp's high-frequency feedback, Master and Level an output gain.
 //
+// The Mac simulator (tools/amp_sim) runs this; the Seed doesn't yet. There, ProcessPre goes before the
+// model, ProcessPost between the model and the cabinet EQ (inside NamAudio::Process), and Configure
+// in the link's on_param and on_select_model. Its cost on the Seed is unmeasured.
+//
 // Threading: Configure() from the control thread (it allocates nothing, but does the maths);
 // ProcessPre/ProcessPost from the audio thread. A new configuration is picked up at the start of
 // the next block; gains glide across that block.

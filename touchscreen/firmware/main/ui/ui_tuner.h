@@ -2,7 +2,7 @@
 #include <stdbool.h>
 #include "lvgl.h"
 
-// The tuner page (docs/TUNER.md): a full-screen page over everything else, built when it opens and
+// The tuner page: a full-screen page over everything else, built when it opens and
 // deleted when it closes (its LVGL objects would otherwise sit in scarce internal RAM). While open
 // it asks the Seed for pitch readings (seed_link_set_tuner) and shows the note, a cents needle and
 // the input level. Open it only when seed_link_get_tuner() reports the Seed supports it.

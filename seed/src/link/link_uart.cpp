@@ -1,13 +1,11 @@
 #include "link/link_uart.h"
 #include "board/rev2.h"
 #include "daisy_seed.h"
+#include "seed_link_proto.h"
 #include <atomic>
 
 namespace link_uart {
-// USART1 (rev2.h), received by DMA. 230400 baud: Rocco's amp board puts 10k in series with TX and
-// RX (R8, R9), which with about 60 pF is fine to 230400 and not faster (amp-board DESIGN.md). The
-// touchscreen's CONFIG_SEED_LINK_BAUD must match.
-static constexpr uint32_t kBaud = 230400;
+// USART1 (rev2.h), received by DMA, at the protocol's baud rate (SLP_BAUD).
 static daisy::UartHandler uart;
 // DMA can only reach some RAM; libDaisy's section macro puts the buffer there.
 static uint8_t DMA_BUFFER_MEM_SECTION dma_buf[256];
@@ -46,7 +44,7 @@ void Init() {
     daisy::UartHandler::Config config{};
     config.periph = daisy::UartHandler::Config::Peripheral::USART_1;
     config.mode = daisy::UartHandler::Config::Mode::TX_RX;
-    config.baudrate = kBaud;
+    config.baudrate = SLP_BAUD;
     config.pin_config.tx = rev2::kDisplayTx;
     config.pin_config.rx = rev2::kDisplayRx;
     uart.Init(config);

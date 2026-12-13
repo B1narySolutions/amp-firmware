@@ -17,6 +17,8 @@ lv_display_t *board_init(void);
 // Add devices to it; never create a second bus on those pins.
 i2c_master_bus_handle_t board_i2c_bus(void);
 
+// Never take it at a high rate: that starves the LVGL task and the diag watchdog's probe. Knob and
+// SD changes go through rig_state, whose observer only records them for the LVGL task.
 bool board_lvgl_lock(void);
 void board_lvgl_unlock(void);
 bool board_lvgl_try_lock(int32_t timeout_ms);

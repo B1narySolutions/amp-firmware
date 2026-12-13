@@ -38,7 +38,9 @@ CPPFLAGS += $(FIRMWARE_WARNINGS)
 $(BUILD_DIR)/a2_lite.o: CPPFLAGS += -fno-tree-loop-distribute-patterns
 
 # make upload PROFILE=1 adds A2-Lite per-layer cycle counters, printed every 5 s.
-# Objects don't track flags; run make clean when toggling it.
+# The stamp changes only when PROFILE does, and rebuilds the objects then.
+PROFILE_STAMP = $(BUILD_DIR)/profile.stamp
+$(shell mkdir -p $(BUILD_DIR); echo '$(PROFILE)' | cmp -s - $(PROFILE_STAMP) || echo '$(PROFILE)' > $(PROFILE_STAMP))
 ifdef PROFILE
 CPPFLAGS += -DA2_LITE_PROFILE
 endif
@@ -49,6 +51,6 @@ include make/models.mk
 .PHONY: compile-objects
 compile-objects: $(OBJECTS)
 
-$(OBJECTS): make/firmware.mk
+$(OBJECTS): make/firmware.mk $(PROFILE_STAMP)
 $(BUILD_DIR)/amp_models.o: $(A2_HEADER)
 $(BUILD_DIR)/$(TARGET).elf: make/firmware.mk $(LIBDAISY_DIR)/build/libdaisy.a

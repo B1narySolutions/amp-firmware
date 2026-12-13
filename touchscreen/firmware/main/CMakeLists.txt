@@ -50,7 +50,6 @@ add_custom_command(
         "${CMAKE_CURRENT_LIST_DIR}/ui/ui_effects_data.h"
         "${CMAKE_CURRENT_LIST_DIR}/rig/param_map_gen.h"
         "${CMAKE_CURRENT_LIST_DIR}/seed_link_proto/slp_params.h"
-        "${repo_root}/docs/SEED_LINK_PROTOCOL.md"
     COMMENT "Checking the Seed link parameter map"
     VERBATIM)
 add_custom_target(param_map_check DEPENDS "${param_stamp}")

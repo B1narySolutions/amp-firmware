@@ -21,6 +21,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import slp
+
 ROOT = Path(__file__).resolve().parent.parent
 
 SCENARIOS = {
@@ -110,7 +112,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("scenario", choices=SCENARIOS)
     ap.add_argument("--port", default="COM7")
-    ap.add_argument("--baud", type=int, default=1000000)
+    ap.add_argument("--baud", type=int, default=slp.BAUD)
     ap.add_argument("--seconds", type=float)
     args = ap.parse_args()
     sc = SCENARIOS[args.scenario]

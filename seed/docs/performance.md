@@ -70,6 +70,26 @@ The tap loop runs at about 2.4 cycles per multiply-add and uses nearly all
 32 FPU registers. Layers with the widest dilation cost only 5-9% more than
 the narrowest, so memory bandwidth is not the bottleneck.
 
+## Effects
+
+What each effect adds to the callback at the touchscreen's defaults, from
+`touchscreen/seed-dsp/effects.h`. Measured on a Seed on 2026-10-19 and 2026-10-20,
+before rows 8 and 9, when the amp, cabinet EQ and link took 572 us.
+
+| Effect | Added |
+| --- | --- |
+| Gate | 9 us |
+| Compressor | 18 us |
+| Drive: Tube Screamer / Big Muff | 37 / 93 us |
+| Chorus: Ensemble | 28 us |
+| Delay | 14 us |
+| Reverb: hall / spring | 36 / 68 us |
+| The most expensive of each, all on | 231 us (815 us peak in total, no overruns) |
+
+Rejected: the reverb's memory in the SDRAM (the hall took 76 us, against 36 in
+the DTCM), clipping the Tube Screamer at 192 kHz instead of 96 (its aliasing is
+already below -97 dB), and building the effects with `-Os` (up to 60% slower).
+
 ## Rejected experiments
 
 Each was measured on the Seed and reverted.

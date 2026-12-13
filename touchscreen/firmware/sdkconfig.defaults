@@ -5,7 +5,10 @@ CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
 CONFIG_COMPILER_OPTIMIZATION_PERF=y
 CONFIG_IDF_EXPERIMENTAL_FEATURES=y
 
-# Octal PSRAM (8MB) holds the 1024x600 framebuffers.
+# Octal PSRAM (8MB) holds the 1024x600 framebuffers. Flash and PSRAM stay at 120 MHz: at 80 the
+# screen rippled and frames took 118 ms instead of 35. The cost is that opening the native USB port
+# within about a second of a reset hangs startup at "Enter psram timing tuning" (RESET recovers it);
+# tools/capture_log.py waits, and tools/reset_test.py measures it.
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_OCT=y
 CONFIG_SPIRAM_SPEED_120M=y

@@ -346,7 +346,7 @@ bool OpenPort(const char *port) {
     tio.c_cc[VMIN] = tio.c_cc[VTIME] = 0;
     if (tcsetattr(g_fd, TCSANOW, &tio))
         return false;
-    speed_t speed = 1000000;
+    speed_t speed = SLP_BAUD;
     if (ioctl(g_fd, IOSSIOSPEED, &speed))
         return false;
     int lines = TIOCM_DTR | TIOCM_RTS; // don't reset the ESP32 through its auto-reset circuit
@@ -729,7 +729,7 @@ int main(int argc, char **argv) {
         return 2;
     }
     if (!OpenPort(port)) {
-        fprintf(stderr, "can't open %s at 1000000 baud\n", port);
+        fprintf(stderr, "can't open %s at %d baud\n", port, SLP_BAUD);
         return 2;
     }
     std::vector<float> input;

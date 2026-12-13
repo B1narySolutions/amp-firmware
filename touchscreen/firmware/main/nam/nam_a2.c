@@ -1,5 +1,5 @@
 /*
- * nam_a2: see nam_a2.h. A port of realtime-nam-seed3/scripts/convert_a2.py; comments name the
+ * nam_a2: see nam_a2.h. A port of seed/scripts/convert_a2.py; comments name the
  * Python each step mirrors.
  */
 #include "nam_a2.h"

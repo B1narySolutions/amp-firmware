@@ -1,6 +1,6 @@
 #pragma once
 // Pitch detection for the touchscreen's tuner: the Seed hears the guitar, the touchscreen only
-// shows the result (docs/TUNER.md).
+// shows the result.
 //
 // Two passes over the newest 40 ms of input:
 // 1. YIN (de Cheveigne & Kawahara 2002) at 24 kHz finds the period: the cumulative mean normalised

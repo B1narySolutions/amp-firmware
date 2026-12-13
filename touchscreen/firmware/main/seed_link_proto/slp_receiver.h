@@ -6,7 +6,7 @@
  *
  * Threading: call everything from the Seed's main loop. Never from the audio callback, and not
  * from the UART DMA callback either: that callback should only copy bytes into a ring buffer
- * that the main loop hands to slp_rx_feed(). See docs/SEED_INTEGRATION_GUIDE.md.
+ * that the main loop hands to slp_rx_feed(). seed/src/link/ is the Seed's use of it.
  */
 #ifndef SLP_RECEIVER_H
 #define SLP_RECEIVER_H
