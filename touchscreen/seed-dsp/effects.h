@@ -178,7 +178,7 @@ class Chorus {
 // darker and saturated, with slight wow and flutter).
 class Delay {
   public:
-    static constexpr std::size_t kMemFloats = 48000 + 1024; // 1 s plus the tape wow
+    static constexpr std::size_t kMemFloats = static_cast<std::size_t>(kSampleRate) + 1024; // 1 s plus the tape wow
     enum Model : uint8_t { kDigital = 0, kTape = 1 };
 
     // `mem` must hold kMemFloats floats and outlive the effect.

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "audio/audio_format.h"
 #include <cstddef>
 
 // The rev 1 carrier board's volume and tone knobs, applied to the final output.
@@ -16,7 +17,7 @@
 class OutputControls {
   public:
     // The tone filter is designed at compile time for this rate only.
-    static constexpr double kSampleRate = 48000.0;
+    static constexpr double kSampleRate = audio_format::kSampleRate;
 
     // Sets the knob readings, each in [0, 1]. Cheap enough to call every
     // block; Process glides toward the latest ones.

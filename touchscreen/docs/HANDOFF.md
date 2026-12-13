@@ -101,6 +101,7 @@ firmware/
   main/
     app_main.c          board -> diag -> UI (restores the saved rig) -> seed link -> knobs -> SD
     board_init.c/.h     RGB panel, GT911, IO expander, LVGL adapter, backlight, battery, I2C bus
+    board_pins.h        every ESP32 pin (the Seed link's are in menuconfig)
     io_expander.c/.h    0x24 expander driver (thread-safe)
     diag.c/.h           DIAG {json} line every second + LVGL watchdog
     seed_link.c/.h      UART transport: handshake, snapshots, coalescing, ping, telemetry, uploads

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "audio/audio_format.h"
 #include "audio/cab_filter.h"
 #include "audio/nam_processor.h"
 #include "audio/output_controls.h"
@@ -9,11 +10,9 @@
 
 class NamAudio {
   public:
-    static constexpr std::size_t kBlockSize = 48;
-    static constexpr double kSampleRate = 48000.0;
+    static constexpr std::size_t kBlockSize = audio_format::kBlockSize;
+    static constexpr double kSampleRate = audio_format::kSampleRate;
     static constexpr float kOutputGain = 0.8f;
-    static_assert(CabFilter::kSampleRate == kSampleRate, "The cabinet is designed for one sample rate");
-    static_assert(OutputControls::kSampleRate == kSampleRate, "The tone filter is designed for one sample rate");
 
     // Call while Process isn't running. Failure leaves the path in bypass.
     bool LoadAmpModel(AmpId amp = AmpId::Fender);

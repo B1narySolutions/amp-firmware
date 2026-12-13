@@ -7,6 +7,7 @@
  * The LVGL wiring uses the same esp_lvgl_adapter component that example uses.
  */
 #include "board_init.h"
+#include "board_pins.h"
 #include "io_expander.h"
 
 #include "driver/gpio.h"
@@ -21,15 +22,6 @@
 #include "freertos/task.h"
 
 static const char *TAG = "board";
-
-#define PIN_I2C_SDA   GPIO_NUM_8
-#define PIN_I2C_SCL   GPIO_NUM_9
-#define PIN_TP_INT    GPIO_NUM_4
-
-#define PIN_HSYNC     GPIO_NUM_46
-#define PIN_VSYNC     GPIO_NUM_3
-#define PIN_DE        GPIO_NUM_5
-#define PIN_PCLK      GPIO_NUM_7
 
 #define LCD_PCLK_HZ   (24 * 1000 * 1000)
 #define LCD_HPW       162
@@ -83,11 +75,7 @@ static esp_lcd_panel_handle_t init_rgb_panel(uint8_t num_fbs) {
         .de_gpio_num = PIN_DE,
         .pclk_gpio_num = PIN_PCLK,
         .disp_gpio_num = -1,
-        .data_gpio_nums = {
-            14, 38, 18, 17, 10,     // D0-D4: blue
-            39, 0, 45, 48, 47, 21,  // D5-D10: green
-            1, 2, 42, 41, 40,       // D11-D15: red
-        },
+        .data_gpio_nums = { PINS_LCD_BLUE, PINS_LCD_GREEN, PINS_LCD_RED }, // D0-D15
         .flags.fb_in_psram = 1,
     };
     esp_lcd_panel_handle_t panel = NULL;

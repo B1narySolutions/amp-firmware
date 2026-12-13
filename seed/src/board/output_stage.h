@@ -1,5 +1,6 @@
 #pragma once
 
+#include "audio/audio_format.h"
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -8,8 +9,8 @@
 // doesn't click. Starts silent.
 class OutputFade {
   public:
-    // A full ramp takes 20 ms at 48 kHz.
-    static constexpr float kStep = 1.0f / 960.0f;
+    // A full ramp takes 20 ms.
+    static constexpr float kStep = static_cast<float>(1.0 / (0.020 * audio_format::kSampleRate));
 
     // Moves one sample toward full level (play) or silence, and returns the
     // gain for that sample. It lands on exactly 0 and 1.

@@ -3,9 +3,11 @@
 `amps.json` lists the amps in `AmpId` order: each amp's name, model file,
 download URL and SHA-256, and `includes_cabinet`, true when the capture
 already has a mic'd speaker so the firmware skips its cabinet EQ. It is the
-only place that list is written down; the download script, the converter, Make
+Seed's only copy of that list; the download script, the converter, Make
 and the tests all read it, and the firmware build fails if it disagrees with `AmpId` in `src/models/amp_models.h`.
-To add an amp, add an entry here and a matching `AmpId` value.
+To add an amp, add an entry here, a matching `AmpId` value, and the same name in
+the touchscreen's `m_amp` (`../../touchscreen/firmware/main/ui/ui_effects_data.c`);
+`make test` checks that the two lists match.
 
 `input_trim_db` and `output_trim_db` level each amp: the firmware scales the
 model's input and output by them, and bypass skips both. Each must be within

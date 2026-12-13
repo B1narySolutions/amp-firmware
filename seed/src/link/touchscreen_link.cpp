@@ -34,7 +34,8 @@ static_assert(std::atomic<float>::is_always_lock_free, "Audio atomics must be lo
 // callback feeds the guitar's input to the detector and the main loop sends its reading 20 times
 // a second. The page repeats its state each second; without it for 2.5 s (a touchscreen reset, a
 // pulled cable) the tuner stops and its mute lifts, so the amp can't stay silent.
-static tuner::Detector tuner_detector;      // about 50 KB
+static tuner::Detector tuner_detector; // about 50 KB
+static_assert(static_cast<double>(tuner::Detector::kRate) == NamAudio::kSampleRate, "The tuner is designed for another sample rate");
 static std::atomic<bool> tuner_feed{false}; // the audio callback pushes input to the detector
 static std::atomic<bool> tuner_mute{false}; // silence the output while tuning
 static bool tuner_running = false;          // main loop
@@ -134,7 +135,7 @@ void Init(const Handlers &link_handlers) {
     cfg.now_ms = LinkNow;
     cfg.boot_id = daisy::Random::GetValue();
     cfg.fw_version = "nam-a2";
-    cfg.sample_rate_hz = 48000;
+    cfg.sample_rate_hz = static_cast<uint32_t>(NamAudio::kSampleRate);
     cfg.block_size = NamAudio::kBlockSize;
     for (int i = 0; i < kAmpCount; ++i) {
         builtins[i].id = static_cast<uint8_t>(i + 1);

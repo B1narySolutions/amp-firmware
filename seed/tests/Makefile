@@ -33,6 +33,7 @@ test: $(TEST_BIN) $(CAB_TEST_BIN) $(CONTROLS_TEST_BIN) $(BOARD_TEST_BIN) build/t
 	./$(DIGEST_TEST_BIN) $(ENGINE_DIGESTS)
 	python3 -B tests/test_convert_a2.py
 	python3 -B tests/test_check_patterns.py
+	python3 -B tests/test_amp_list.py
 else
 test: $(TEST_BIN) $(CAB_TEST_BIN) $(CONTROLS_TEST_BIN) $(BOARD_TEST_BIN)
 	./$(TEST_BIN)
@@ -40,6 +41,7 @@ test: $(TEST_BIN) $(CAB_TEST_BIN) $(CONTROLS_TEST_BIN) $(BOARD_TEST_BIN)
 	./$(CONTROLS_TEST_BIN)
 	./$(BOARD_TEST_BIN)
 	python3 -B tests/test_check_patterns.py
+	python3 -B tests/test_amp_list.py
 	@echo 'Skipped the A2-Lite, engine digest and converter tests; missing $(MISSING_MODELS).' >&2
 	@echo 'Run make download-models to enable them.' >&2
 endif
@@ -48,15 +50,15 @@ $(TEST_BIN): $(SOURCES) src/audio/nam_processor.h src/models/amp_model.h tests/M
 	@mkdir -p $(@D)
 	$(CXX) $(FLAGS) -Ibuild/generated $(INCLUDES) $(SOURCES) -o $@
 
-$(CAB_TEST_BIN): tests/cab_filter_test.cpp tests/audio_stimulus.h tests/allocation_guard.h src/audio/cab_filter.cpp src/audio/cab_filter.h src/audio/constexpr_math.h tests/Makefile
+$(CAB_TEST_BIN): tests/cab_filter_test.cpp tests/audio_stimulus.h tests/allocation_guard.h src/audio/cab_filter.cpp src/audio/cab_filter.h src/audio/audio_format.h src/audio/constexpr_math.h tests/Makefile
 	@mkdir -p $(@D)
 	$(CXX) $(FLAGS) $(INCLUDES) tests/cab_filter_test.cpp src/audio/cab_filter.cpp -o $@
 
-$(CONTROLS_TEST_BIN): tests/output_controls_test.cpp tests/audio_stimulus.h tests/allocation_guard.h src/audio/output_controls.cpp src/audio/output_controls.h src/audio/constexpr_math.h tests/Makefile
+$(CONTROLS_TEST_BIN): tests/output_controls_test.cpp tests/audio_stimulus.h tests/allocation_guard.h src/audio/output_controls.cpp src/audio/output_controls.h src/audio/audio_format.h src/audio/constexpr_math.h tests/Makefile
 	@mkdir -p $(@D)
 	$(CXX) $(FLAGS) $(INCLUDES) tests/output_controls_test.cpp src/audio/output_controls.cpp -o $@
 
-$(BOARD_TEST_BIN): tests/board_test.cpp tests/allocation_guard.h src/board/supply_gate.h src/board/debounce.h src/board/output_stage.h tests/Makefile
+$(BOARD_TEST_BIN): tests/board_test.cpp tests/allocation_guard.h src/board/supply_gate.h src/board/debounce.h src/board/output_stage.h src/audio/audio_format.h tests/Makefile
 	@mkdir -p $(@D)
 	$(CXX) $(FLAGS) $(INCLUDES) tests/board_test.cpp -o $@
 
@@ -69,7 +71,7 @@ update-engine-digests: $(DIGEST_TEST_BIN)
 	./$(DIGEST_TEST_BIN) $(ENGINE_DIGESTS) --update
 
 build/tests/nam_audio_test: tests/nam_audio_test.cpp tests/audio_stimulus.h tests/allocation_guard.h \
-  src/audio/nam_audio.cpp src/audio/nam_audio.h src/audio/cab_filter.cpp src/audio/cab_filter.h src/audio/constexpr_math.h src/audio/output_controls.cpp src/audio/output_controls.h src/models/a2_lite.cpp src/models/a2_lite.h src/models/amp_model.h \
+  src/audio/nam_audio.cpp src/audio/nam_audio.h src/audio/cab_filter.cpp src/audio/cab_filter.h src/audio/audio_format.h src/audio/constexpr_math.h src/audio/output_controls.cpp src/audio/output_controls.h src/models/a2_lite.cpp src/models/a2_lite.h src/models/amp_model.h \
   src/models/amp_models.cpp src/models/amp_models.h src/audio/nam_processor.cpp src/audio/nam_processor.h \
   $(A2_HEADER) tests/Makefile
 	@mkdir -p $(@D)
