@@ -6,6 +6,11 @@
 
 using namespace a2_lite;
 
+// The head's taps are one frame apart, so a pass of four reads each history
+// frame for up to four outputs.
+constexpr int kHeadTapsPerPass = 4;
+static_assert(kHeadTaps % kHeadTapsPerPass == 0, "ProcessHead runs whole passes only");
+
 #ifdef A2_LITE_PROFILE
 #include "stm32h7xx.h"
 
@@ -103,8 +108,8 @@ void A2Lite::Reset(int max_block_size) {
     for (auto &layer : layers_)
         // A two-tap pass reads its second tap one dilation past its window.
         layer.history.Resize((layer.kernel_size - 1) * layer.dilation, block, block + layer.dilation);
-    // The head fetches a window per tap.
-    head_history_.Resize(kHeadTaps - 1, block, block);
+    // The head fetches a window per pass, whose later taps read up to three frames past a block.
+    head_history_.Resize(kHeadTaps - 1, block, block + kHeadTapsPerPass - 1);
 
     // Allocate the per-block working buffer, then prewarm the delay lines to their silent steady state.
     activation_.assign(static_cast<std::size_t>(block) * kChannels, 0.0f);
@@ -270,6 +275,25 @@ void A2Lite::ProcessLayer(Layer &layer, const float *conditioning, float *skip, 
         FinishLayer<true>(layer, activation, conditioning, layer_input, skip, next_input, frame_count);
 }
 
+// Adds one pass of head taps to kFrames neighbouring outputs. Each output sums
+// its taps and channels in upstream order, which makes one long chain of
+// dependent multiply-adds, so running several outputs side by side gives the
+// FPU independent work while it waits on each chain.
+template <int kFrames> static inline void AccumulateHeadFrames(float *output, const float *w, const float *history) {
+    // Hold the running sums in locals so they stay in registers.
+    float o[kFrames];
+    for (int frame = 0; frame < kFrames; ++frame)
+        o[frame] = output[frame];
+
+    for (int tap = 0; tap < kHeadTapsPerPass; ++tap)
+        for (int channel = 0; channel < kChannels; ++channel)
+            for (int frame = 0; frame < kFrames; ++frame)
+                o[frame] += w[tap * kChannels + channel] * history[(frame + tap) * kChannels + channel];
+
+    for (int frame = 0; frame < kFrames; ++frame)
+        output[frame] = o[frame];
+}
+
 void A2Lite::ProcessHead(float *output, int frame_count) {
     // Add this block of skip sums, already written in place, to the head's history.
     const int start = head_history_.Commit(frame_count);
@@ -279,20 +303,20 @@ void A2Lite::ProcessHead(float *output, int frame_count) {
     for (int t = 0; t < frame_count; ++t)
         output[t] = bias;
 
-    // One pass per tap, oldest history frame first.
-    for (int tap = 0; tap < kHeadTaps; ++tap) {
-        // This tap's weight per channel, and the history window it reads.
-        const float w0 = head_taps_[tap * kChannels + 0], w1 = head_taps_[tap * kChannels + 1], w2 = head_taps_[tap * kChannels + 2];
+    // Four taps per pass, oldest history frame first.
+    for (int tap = 0; tap < kHeadTaps; tap += kHeadTapsPerPass) {
+        // Copy this pass's weights to locals so they stay in registers.
+        float w[kHeadTapsPerPass * kChannels];
+        for (int i = 0; i < kHeadTapsPerPass * kChannels; ++i)
+            w[i] = head_taps_[tap * kChannels + i];
         const float *history = head_history_.Window(start, kHeadTaps - 1 - tap);
 
-        // Dot product of the 3 channels with the weights, added to the output.
-        for (int t = 0; t < frame_count; ++t, history += kChannels) {
-            float o = output[t];
-            o += w0 * history[0];
-            o += w1 * history[1];
-            o += w2 * history[2];
-            output[t] = o;
-        }
+        // Four outputs at a time, then any left over.
+        int t = 0;
+        for (; t + 4 <= frame_count; t += 4)
+            AccumulateHeadFrames<4>(output + t, w, history + t * kChannels);
+        for (; t < frame_count; ++t)
+            AccumulateHeadFrames<1>(output + t, w, history + t * kChannels);
     }
 
     // Apply the output scale.
