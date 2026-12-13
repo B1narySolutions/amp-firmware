@@ -32,14 +32,15 @@ which already implemented upstream's equations by hand.
 | 6 | Keep hot loops off newlib-nano's byte-at-a-time `memcpy`/`memset` | `ba72034` | **552 us** | -31 us (-5.3%) | Yes |
 | 7 | Bypass skips the model (bypass only) | `3dc2317` | 3 us in bypass | -549 us in bypass | Yes |
 | 8 | Each layer writes its output straight into the next layer's delay line, and the skip sums build up in the head's, instead of being copied in; the last layer skips its unused output | `e298661` | 575 to 537 us with the cabinet EQ, 562 to 524 us without | **-38 us** (-6.6%) | Yes |
+| 9 | Run the head's 16 taps four per pass, on four outputs side by side, instead of one tap per pass | `bc6b6d6` | 537 to 523 us with the cabinet EQ, 524 to 510 us without | **-14 us** (-2.6%) | Yes |
 
 In row 2, the clock boost alone accounts for roughly 1300 to 1083 us
 (400/480); the restructure accounts for the rest, about -42%. That split is
 an estimate; only the combined result was recorded.
 
-Row 8's times aren't comparable with the rows above: the firmware now also
+The times in rows 8 and 9 aren't comparable with the rows above: the firmware now also
 runs the touchscreen link, effects and tuner, which add to the callback.
-Both were measured on 2026-12-13 in the `audio-board-rev1` firmware, with
+They were measured on 2026-12-13 in the `audio-board-rev1` firmware, with
 only the engine swapped, and all five amps saved the same.
 
 Up to row 7, the first working engine went from about 1300 us (over budget) to
@@ -82,7 +83,7 @@ Each was measured on the Seed and reverted.
 
 ## Accuracy
 
-Every change in rows 4-8 is bit-identical to the engine before it, across
+Every change in rows 4-9 is bit-identical to the engine before it, across
 block sizes 1-256. All versions match upstream NAM renders within
 `make test` tolerance (max error at most 5.4e-6).
 
