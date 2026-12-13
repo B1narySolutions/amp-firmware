@@ -6,12 +6,11 @@
 #include "board/watchdog.h"
 #include "daisy_seed.h"
 #include "effects.h"
+#include "link/touchscreen_link.h"
 #include "models/a2_lite.h"
-#include "slp_receiver.h"
-#include "tuner.h"
+#include "seed_link_proto.h"
 #include <algorithm>
 #include <atomic>
-#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -33,40 +32,15 @@ static_assert(ATOMIC_INT_LOCK_FREE == 2, "Audio counters must be lock-free");
 // Only changed while processing is paused.
 static bool bypass = false;
 
-// The touchscreen link: the ESP32 touchscreen selects the amp, bypass and master
-// volume/mute over USART1, and gets the DSP load and IN/OUT peaks back. The protocol and its
-// receiver are ../touchscreen/firmware/main/seed_link_proto/ (its docs/SEED_LINK_PROTOCOL.md).
-// Without a touchscreen the master gain starts at exactly 1, and the '+' and '-' keys turn it.
+// Set by the touchscreen and by the '+' and '-' keys. Starts at exactly 1, so
+// without either the samples are unchanged.
 static std::atomic<float> master_target{1.0f};
 static float master_gain = 1.0f; // Audio callback only.
-static std::atomic<float> in_peak{0.0f};
-static std::atomic<float> out_peak{0.0f};
-static std::atomic<uint32_t> clip_count{0};
 static_assert(std::atomic<float>::is_always_lock_free, "Audio atomics must be lock-free");
 
-// USART1 (rev2.h), received by DMA. 230400 baud: Rocco's amp board puts 10k in series with TX and
-// RX (R8, R9), which with about 60 pF is fine to 230400 and not faster (amp-board DESIGN.md). The
-// touchscreen's CONFIG_SEED_LINK_BAUD must match.
-static constexpr uint32_t kLinkBaud = 230400;
-static daisy::UartHandler link_uart;
-// DMA can only reach some RAM; libDaisy's section macro puts the buffer there.
-static uint8_t DMA_BUFFER_MEM_SECTION link_dma_buf[256];
-// Single-producer / single-consumer ring between the DMA callback and the main loop.
-static uint8_t link_ring[2048];
-static std::atomic<uint32_t> ring_head{0};
-static std::atomic<uint32_t> ring_tail{0};
-static slp_receiver_t link_rx;
-static slp_rx_config_t link_cfg;   // kept so SendTelemetry can restart the handshake
-static uint32_t link_rx_bytes = 0; // bytes received since boot, to notice bytes arriving while the link is down
-
-// SD amp profiles uploaded by the touchscreen: the receiver writes and CRC-checks into the
-// staging buffer; a selected one is copied out at once (the next upload may overwrite staging),
-// and into the running buffer only while processing is paused (A2Lite keeps pointers into it).
-static uint8_t upload_staging[A2Lite::kWeights * sizeof(float)];
-static float upload_pending[A2Lite::kWeights];
+// The weights of the running SD profile. A2Lite keeps pointers into them, so they
+// change only while processing is paused.
 static float upload_running[A2Lite::kWeights];
-static bool upload_requested = false;
-static uint32_t upload_requested_hash = 0;
 // requested_amp / current_command value while an uploaded model runs.
 static constexpr uint32_t kUploadedCommand = 255;
 
@@ -81,22 +55,6 @@ static float chorus_mem[fx::Chorus::kMemFloats];
 static fx::Rig rig;
 static std::atomic<char> fx_key{0};                // console key for the effects, from the USB interrupt
 static std::atomic<bool> stm_dfu_requested{false}; // 'U': reboot into the STM32's DFU
-
-// The tuner (../touchscreen/seed-dsp/tuner, its docs/TUNER.md): while the touchscreen's tuner page is open, the audio
-// callback feeds the guitar's input to the detector and the main loop sends its reading 20 times
-// a second. The page repeats its state each second; without it for 2.5 s (a touchscreen reset, a
-// pulled cable) the tuner stops and its mute lifts, so the amp can't stay silent.
-static tuner::Detector tuner_detector;      // about 50 KB
-static std::atomic<bool> tuner_feed{false}; // the audio callback pushes input to the detector
-static std::atomic<bool> tuner_mute{false}; // silence the output while tuning
-static bool tuner_running = false;          // main loop
-static uint32_t tuner_heard_ms = 0;         // the last SET_TUNER, main loop
-static constexpr uint32_t kTunerTimeoutMs = 2500;
-static constexpr uint32_t kTunerPeriodMs = 50;
-// The Seed's real audio rate: libDaisy's PLL3 (16 MHz / 6 * 295 / 16 = 49.167 MHz) through the
-// SAI's divide by 1024 is 48014.3 Hz, not the 48000 it reports. Pitches read 0.52 cents flat
-// without this.
-static constexpr float kSeedAudioRate = 16e6f / 6.0f * 295.0f / 16.0f / 1024.0f;
 
 // Process must never allocate (amp_model.h). The host tests check that; this
 // catches it on the board. The callback marks itself, operator new counts
@@ -158,17 +116,10 @@ static void RecordCallbackTiming(uint32_t elapsed_us) {
     audio_callbacks.fetch_add(1, std::memory_order_relaxed);
 }
 
-// Raise a meter peak if this block's is higher; the main loop resets it.
-static void RaisePeak(std::atomic<float> &peak, float value) {
-    float previous = peak.load(std::memory_order_relaxed);
-    while (value > previous && !peak.compare_exchange_weak(previous, value, std::memory_order_relaxed)) {
-    }
-}
-
 // Ramp to the master gain across the block (no clicks; mute reaches silence
 // within one block) and record peaks for the meters. At gain 1 the samples are unchanged.
 static void ApplyMasterAndMeasure(const float *in, float *out, size_t frame_count) {
-    const float target = tuner_mute.load(std::memory_order_relaxed) ? 0.0f : master_target.load(std::memory_order_relaxed);
+    const float target = touchscreen_link::TunerMuted() ? 0.0f : master_target.load(std::memory_order_relaxed);
     const float step = (target - master_gain) / static_cast<float>(frame_count);
     float in_max = 0.0f;
     float out_max = 0.0f;
@@ -179,10 +130,7 @@ static void ApplyMasterAndMeasure(const float *in, float *out, size_t frame_coun
         out_max = std::max(out_max, std::fabs(out[i]));
     }
     master_gain = target;
-    if (out_max >= 1.0f)
-        clip_count.fetch_add(1, std::memory_order_relaxed);
-    RaisePeak(in_peak, in_max);
-    RaisePeak(out_peak, out_max);
+    touchscreen_link::RecordPeaks(in_max, out_max);
 }
 
 // The guitar through the pedals, the amp and the effects after it, with AUX
@@ -224,8 +172,7 @@ void AudioCallback(daisy::AudioHandle::InputBuffer input_channels, daisy::AudioH
     // Input 1 is the guitar and input 2 AUX. The chain runs into output 1's
     // buffer, and output 2's is its scratch.
     const size_t n = frame_count < NamAudio::kBlockSize ? frame_count : NamAudio::kBlockSize;
-    if (tuner_feed.load(std::memory_order_relaxed))
-        tuner_detector.Push(input_channels[0], n); // the guitar as it comes in, before any effect
+    touchscreen_link::FeedTuner(input_channels[0], n); // the guitar as it comes in, before any effect
     if (paused)
         std::fill(output_channels[0], output_channels[0] + frame_count, 0.0f);
     else
@@ -314,12 +261,6 @@ struct AppState {
     uint32_t last_avg_us = 0;
     uint32_t last_max_us = 0;
     uint32_t total_overruns = 0;
-    uint32_t last_status_ms = 0;
-    uint32_t last_meters_ms = 0;
-    uint32_t last_tuner_ms = 0;
-    // Handshake recovery: when the link was last up or quiet, and the byte count then.
-    uint32_t link_ok_ms = 0;
-    uint32_t link_bytes_mark = 0;
 #ifdef A2_LITE_PROFILE
     uint32_t profile_blocks = 0;
     uint32_t input_mark = 0;
@@ -554,23 +495,23 @@ static void ReportStatus(AppState &state) {
 #endif
 }
 
-// Switches to an SD profile the touchscreen selected (OnSelectModel copied its weights).
+// Switches to an SD profile the touchscreen selected.
 static void ApplyPendingUpload(AppState &state) {
-    if (!upload_requested)
+    touchscreen_link::Profile profile;
+    if (!touchscreen_link::TakeSelectedProfile(profile))
         return;
-    upload_requested = false;
 
     // The touchscreen resends its whole state every 5 s: don't reload a model that's running.
-    if (state.uploaded && state.uploaded_hash == upload_requested_hash && !bypass && state.model_ready)
+    if (state.uploaded && state.uploaded_hash == profile.hash && !bypass && state.model_ready)
         return;
 
     // Pause, swap the weights the engine reads, and build the model on them.
     PauseProcessing();
-    memcpy(upload_running, upload_pending, sizeof(upload_running));
+    memcpy(upload_running, profile.weights, sizeof(upload_running));
     bypass = false;
     state.model_ready = audio.LoadUploadedModel(upload_running);
     state.uploaded = true;
-    state.uploaded_hash = upload_requested_hash;
+    state.uploaded_hash = profile.hash;
     state.current_command = kUploadedCommand;
     requested_amp.store(kUploadedCommand, std::memory_order_relaxed);
 
@@ -578,101 +519,6 @@ static void ApplyPendingUpload(AppState &state) {
     ResumeProcessing();
     seed.PrintLine(">>> SD profile %08lx %s", static_cast<unsigned long>(state.uploaded_hash), state.model_ready ? "loaded" : "FAILED to load");
 }
-
-// UART DMA interrupt: copy bytes only. If the ring is full, drop them; the protocol resyncs.
-static void OnLinkRx(uint8_t *data, size_t size, void *, daisy::UartHandler::Result result) {
-    if (result != daisy::UartHandler::Result::OK)
-        return;
-    uint32_t head = ring_head.load(std::memory_order_relaxed);
-    for (size_t i = 0; i < size; ++i) {
-        const uint32_t next = (head + 1) % sizeof(link_ring);
-        if (next == ring_tail.load(std::memory_order_acquire))
-            break;
-        link_ring[head] = data[i];
-        head = next;
-    }
-    ring_head.store(head, std::memory_order_release);
-}
-
-// Starts DMA reception with line-error interrupts off. libDaisy's error callback leaves listen
-// mode but keeps the IDLE interrupt enabled, and its IRQ handler only clears the IDLE flag in
-// listen mode, so a single framing error (the touchscreen's 115200-baud boot banner arrives at
-// the link's baud) became an endless USART1 interrupt that starved the main loop. Without the error
-// interrupts the DMA still delivers a damaged byte, and the protocol's CRC drops the frame.
-static void StartLinkListening() {
-    link_uart.DmaListenStart(link_dma_buf, sizeof(link_dma_buf), OnLinkRx, nullptr);
-    USART1->CR3 &= ~USART_CR3_EIE;
-    USART1->CR1 &= ~USART_CR1_PEIE;
-}
-
-// The built-in amps for HELLO, in AmpId order, named by AmpName (filled in InitLink).
-static slp_builtin_t builtins[kAmpCount];
-
-static void LinkSend(void *, const uint8_t *bytes, size_t len) {
-    // At most ~270 bytes, about 12 ms at 230400 baud; audio keeps running in its interrupt, and
-    // reception keeps filling the ring from the DMA interrupt meanwhile.
-    link_uart.BlockingTransmit(const_cast<uint8_t *>(bytes), len);
-}
-
-static uint32_t LinkNow(void *) { return daisy::System::GetNow(); }
-
-// Volume is 0..100. A squared curve is close to an audio taper and needs no libm.
-static void OnMaster(void *, uint8_t volume, bool muted) {
-    const float v = volume / 100.0f;
-    master_target.store(muted ? 0.0f : v * v, std::memory_order_relaxed);
-}
-
-// Same path as the USB keys: record the request; ApplyPendingAmpCommand does the switch.
-static void OnSelectModel(void *, const slp_select_model_t *m, const uint8_t *weights) {
-    // An SD profile the receiver holds (CRC verified): take a copy and switch to it in the main
-    // loop. One it doesn't hold yet keeps the current sound; the touchscreen uploads it, then
-    // selects it again.
-    if (m->kind == SLP_MODEL_UPLOADED) {
-        if (weights) {
-            memcpy(upload_pending, weights, sizeof(upload_pending));
-            upload_requested_hash = m->hash;
-            upload_requested = true;
-        }
-        return;
-    }
-    if (m->kind == SLP_MODEL_BUILTIN && m->builtin_id >= 1 && m->builtin_id <= kAmpCount)
-        requested_amp.store(m->builtin_id, std::memory_order_relaxed);
-    else if (m->kind == SLP_MODEL_BYPASS)
-        requested_amp.store(0, std::memory_order_relaxed);
-}
-
-static void OnLink(void *, bool up) { seed.PrintLine(">>> touchscreen link %s", up ? "up" : "lost"); }
-
-// The tuner page opened, closed, or repeated its state (main loop, from PollLink).
-static void OnTuner(void *, bool on, bool mute) {
-    tuner_heard_ms = daisy::System::GetNow();
-    if (on && !tuner_running) {
-        // tuner_feed is false, so the audio callback isn't pushing: safe to clear the detector.
-        tuner_detector.Reset();
-        seed.PrintLine(">>> tuner on%s", mute ? " (output muted)" : "");
-    } else if (!on && tuner_running) {
-        seed.PrintLine(">>> tuner off");
-    }
-    tuner_running = on;
-    tuner_mute.store(on && mute, std::memory_order_relaxed);
-    tuner_feed.store(on, std::memory_order_relaxed);
-}
-
-static void StopTunerIfAbandoned() {
-    if (tuner_running && daisy::System::GetNow() - tuner_heard_ms > kTunerTimeoutMs) {
-        seed.PrintLine(">>> tuner off (the touchscreen stopped asking)");
-        OnTuner(nullptr, false, false);
-    }
-}
-
-// The effects, their knobs and the chain order, from the touchscreen's full UI. The rig ignores
-// the effects it doesn't run, the cabinet among them: the cabinet EQ keeps each amp's default
-// (NamAudio::LoadAmpModel).
-static void OnFx(void *, uint8_t fx, bool on, uint8_t model) { rig.SetFx(fx, on, model); }
-
-static void OnParam(void *, uint16_t id, int16_t value) { rig.SetParam(id, value); }
-
-static void OnChain(void *, const uint8_t *fx, uint8_t len) { rig.SetChain(fx, len); }
 
 // Console keys, for bench tests without the touchscreen: each toggles one effect at the
 // touchscreen's default settings for that model.
@@ -698,134 +544,27 @@ static void ApplyFxKey() {
     }
 }
 
-// Sets up USART1 and the link receiver with this firmware's amps and handlers.
-static void InitLink() {
-    daisy::UartHandler::Config uart{};
-    uart.periph = daisy::UartHandler::Config::Peripheral::USART_1;
-    uart.mode = daisy::UartHandler::Config::Mode::TX_RX;
-    uart.baudrate = kLinkBaud;
-    uart.pin_config.tx = rev2::kDisplayTx;
-    uart.pin_config.rx = rev2::kDisplayRx;
-    link_uart.Init(uart);
-    StartLinkListening();
-
-    // The receiver: a new boot_id every boot tells the touchscreen to resend everything.
-    daisy::Random::Init();
-    slp_rx_config_t &cfg = link_cfg;
-    cfg.send = LinkSend;
-    cfg.now_ms = LinkNow;
-    cfg.boot_id = daisy::Random::GetValue();
-    cfg.fw_version = "nam-a2";
-    cfg.sample_rate_hz = 48000;
-    cfg.block_size = NamAudio::kBlockSize;
-    for (int i = 0; i < kAmpCount; ++i) {
-        builtins[i].id = static_cast<uint8_t>(i + 1);
-        // A copy loop: snprintf would link more of newlib for a plain copy.
-        const char *name = AmpName(static_cast<AmpId>(i + 1));
-        size_t k = 0;
-        for (; k + 1 < sizeof(builtins[i].name) && name[k]; ++k)
-            builtins[i].name[k] = name[k];
-        builtins[i].name[k] = '\0';
-    }
-    cfg.builtins = builtins;
-    cfg.builtin_count = kAmpCount;
-    cfg.model_buf = upload_staging;
-    cfg.model_buf_size = sizeof(upload_staging);
-    cfg.on_master = OnMaster;
-    cfg.on_select_model = OnSelectModel;
-    cfg.on_link = OnLink;
-    cfg.on_fx = OnFx;
-    cfg.on_param = OnParam;
-    cfg.on_chain = OnChain;
-    cfg.on_tuner = OnTuner;
-    slp_rx_init(&link_rx, &cfg);
+// Gives the touchscreen link what its messages act on. An amp goes the same way
+// as the USB keys: record the request, and ApplyPendingAmpCommand switches.
+static void InitTouchscreenLink() {
+    touchscreen_link::Handlers handlers;
+    handlers.select_amp = [](uint32_t command) { requested_amp.store(command, std::memory_order_relaxed); };
+    handlers.set_master_gain = [](float gain) { master_target.store(gain, std::memory_order_relaxed); };
+    handlers.rig = &rig;
+    touchscreen_link::Init(handlers);
 }
 
-// Every main-loop pass: hand the received bytes to the receiver.
-static void PollLink() {
-    // Clear line-error flags left by damaged bytes, and listen again should reception stop.
-    USART1->ICR = USART_ICR_FECF | USART_ICR_NECF | USART_ICR_ORECF | USART_ICR_PECF;
-    if (!link_uart.IsListening()) {
-        link_uart.DmaListenStop();
-        StartLinkListening();
-    }
-
-    uint8_t buf[256];
-    size_t n = 0;
-    uint32_t tail = ring_tail.load(std::memory_order_relaxed);
-    while (tail != ring_head.load(std::memory_order_acquire) && n < sizeof(buf)) {
-        buf[n++] = link_ring[tail];
-        tail = (tail + 1) % sizeof(link_ring);
-    }
-    ring_tail.store(tail, std::memory_order_release);
-    link_rx_bytes += static_cast<uint32_t>(n);
-    if (n)
-        slp_rx_feed(&link_rx, buf, n);
-    slp_rx_poll(&link_rx);
-}
-
-// 2000 * log10(x), without libm (its log10f alone is about 800 bytes of flash): x = m * 2^e with
-// m in [1, 2), and ln(m) from the atanh series; t <= 1/3, so four terms are within 0.0001 dB.
-static int16_t PeakToCentiDb(float x) {
-    if (!(x > 1e-6f))
-        return SLP_METER_SILENCE;
-    const uint32_t bits = std::bit_cast<uint32_t>(x);
-    const int32_t e = static_cast<int32_t>((bits >> 23) & 0xffu) - 127;
-    const float m = std::bit_cast<float>((bits & 0x007fffffu) | 0x3f800000u);
-    const float t = (m - 1.0f) / (m + 1.0f);
-    const float t2 = t * t;
-    const float ln_m = 2.0f * t * (1.0f + t2 * (1.0f / 3.0f + t2 * (0.2f + t2 * (1.0f / 7.0f))));
-    return static_cast<int16_t>(602.05999f * static_cast<float>(e) + 868.58896f * ln_m);
-}
-
-// STATUS twice a second, METERS about 30 times a second.
-static void SendTelemetry(AppState &state) {
-    const uint32_t now_ms = daisy::System::GetNow();
-    if (now_ms - state.last_status_ms >= 500) {
-        state.last_status_ms = now_ms;
-        // Frames arriving but no link for 3 s: the touchscreen already knows this boot and sent
-        // its one HELLO reply when it couldn't arrive (say, a cable connected one wire at a
-        // time), so it won't send another. A new boot_id makes it answer and resend everything,
-        // as after a reboot of the Seed, without touching the audio.
-        if (slp_rx_link_up(&link_rx) || link_rx_bytes == state.link_bytes_mark)
-            state.link_ok_ms = now_ms;
-        else if (now_ms - state.link_ok_ms >= 3000) {
-            link_cfg.boot_id = daisy::Random::GetValue();
-            slp_rx_init(&link_rx, &link_cfg);
-            state.link_ok_ms = now_ms;
-            seed.PrintLine(">>> touchscreen link: restarting the handshake");
-        }
-        state.link_bytes_mark = link_rx_bytes;
-        slp_status_t st{};
-        st.cpu_avg_x10 = static_cast<uint16_t>(state.last_avg_us * 1000 / kBlockBudgetUs);
-        st.cpu_peak_x10 = static_cast<uint16_t>(state.last_max_us * 1000 / kBlockBudgetUs);
-        st.overruns = state.total_overruns;
-        st.model_kind = bypass ? SLP_MODEL_BYPASS : state.uploaded ? SLP_MODEL_UPLOADED : SLP_MODEL_BUILTIN;
-        st.builtin_id = bypass || state.uploaded ? 0 : static_cast<uint8_t>(state.selected_amp);
-        st.model_hash = state.uploaded && !bypass ? state.uploaded_hash : 0;
-        st.flags = SLP_STATUS_AUDIO_RUNNING | (bypass ? SLP_STATUS_BYPASS : 0) | (!bypass && !state.model_ready ? SLP_STATUS_MODEL_FAILED : 0);
-        st.flags |= SLP_STATUS_HAS_TUNER;
-        slp_rx_send_status(&link_rx, &st);
-    }
-    // The tuner's reading, 20 times a second while it's on (the detection takes well under 1 ms).
-    if (tuner_running && now_ms - state.last_tuner_ms >= kTunerPeriodMs) {
-        state.last_tuner_ms = now_ms;
-        const tuner::Detector::Result r = tuner_detector.Estimate();
-        slp_tuner_t t{};
-        t.freq_mhz = r.hz > 0 ? static_cast<uint32_t>(r.hz * 1000.0f + 0.5f) : 0;
-        t.level_cdb = r.level_db > -120.0f ? static_cast<int16_t>(r.level_db * 100.0f) : SLP_METER_SILENCE;
-        const float clarity = r.clarity * 100.0f + 0.5f;
-        t.clarity = static_cast<uint8_t>(clarity < 0 ? 0 : clarity > 100 ? 100 : clarity);
-        slp_rx_send_tuner(&link_rx, &t);
-    }
-    if (now_ms - state.last_meters_ms >= 33) {
-        state.last_meters_ms = now_ms;
-        slp_meters_t m{};
-        m.in_peak_cdb = PeakToCentiDb(in_peak.exchange(0.0f));
-        m.out_peak_cdb = PeakToCentiDb(out_peak.exchange(0.0f));
-        m.clip_count = clip_count.load(std::memory_order_relaxed);
-        slp_rx_send_meters(&link_rx, &m);
-    }
+static void SendTelemetry(const AppState &state) {
+    touchscreen_link::Status status;
+    status.cpu_avg_x10 = state.last_avg_us * 1000 / kBlockBudgetUs;
+    status.cpu_peak_x10 = state.last_max_us * 1000 / kBlockBudgetUs;
+    status.overruns = state.total_overruns;
+    status.bypass = bypass;
+    status.model_ready = state.model_ready;
+    status.amp = state.selected_amp;
+    status.uploaded = state.uploaded;
+    status.uploaded_hash = state.uploaded_hash;
+    touchscreen_link::SendTelemetry(status);
 }
 
 // Starts audio, then the watchdog once the callback runs to feed it.
@@ -845,8 +584,7 @@ static void StartAudioAndWatchdog() {
 int main() {
     InitHardware();
     rig.Init(delay_mem, reverb_mem, chorus_mem); // the SDRAM is up after seed.Init()
-    tuner_detector.SetSampleRate(kSeedAudioRate);
-    InitLink();
+    InitTouchscreenLink();
 
     // Load the default amp and start audio.
     AppState state;
@@ -861,8 +599,7 @@ int main() {
         ApplyPendingCabinetCommand();
         ApplyVolumeKeys();
         ApplyFxKey();
-        StopTunerIfAbandoned();
-        PollLink();
+        touchscreen_link::Poll();
         ApplyPendingUpload(state);
         ReportStatus(state);
         SendTelemetry(state);
