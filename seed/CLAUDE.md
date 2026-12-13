@@ -41,7 +41,7 @@ Without the downloaded models, `make test` runs only `nam_processor_test`, `cab_
 
 ## Enforced checks
 
-CI (the repository root's `.github/workflows/ci.yml`) runs `make check` on every push to `main` and every pull request. A rule that a check enforces is listed here; the rest of this file is guidance a check can't cover.
+CI (the repository root's `.github/workflows/ci.yml`) is switched off for now, since 2026-12-13, so nothing runs these checks but you: run `make check` here before merging. `gh workflow enable ci.yml` turns CI back on, for every push to `main` and every pull request. A rule that a check enforces is listed here; the rest of this file is guidance a check can't cover.
 
 - **Warnings are errors.** Our own C++ builds with `-Wall -Wextra -Werror` (`make/warnings.mk`). The firmware builds add `-Wdouble-promotion -Wfloat-conversion`, so float math that silently becomes double is an error. Fix a warning; don't silence it.
 - **Bit-identical engine.** `engine_digest_test` compares every output bit, per amp and through the whole audio path, with `tests/engine_digests.txt`. Run `make update-engine-digests` only for a change meant to alter the output, and say why in the commit.
@@ -51,7 +51,7 @@ CI (the repository root's `.github/workflows/ci.yml`) runs `make check` on every
 - **Banned patterns.** `make check-patterns` (`scripts/check_patterns.py`) rejects `memcpy`/`memset`/`std::copy`/`std::fill`, libm calls and heap allocation in `src/audio/` and `src/models/`, and relaxed float flags in the build files. A deliberate use carries a `// check-patterns: allow <rule>: <reason>` marker.
 - **Formatting.** Every C/C++ file under `src/` and `tests/` must be clang-formatted, with the version CI pins (`CLANG_FORMAT_VERSION` in the `Makefile`).
 - **Comment-only changes.** On a pull request labeled `comment-only`, CI also runs `make check-comment-only`.
-- **Merging.** `main` requires CI's `check` job to pass, admins included.
+- **Merging.** Nothing blocks a merge to `main` while CI is off.
 
 When a review keeps catching the same mistake, prefer adding a check here over adding a rule below.
 

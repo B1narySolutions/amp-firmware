@@ -12,7 +12,8 @@ This repository joins `realtime-nam-seed3` (now `seed/`) and `esp32-touchscreen-
 `touchscreen/`), with both histories kept: `git log -- seed/` and `git log -- touchscreen/` show
 each one's commits with their original authors.
 
-CI (`.github/workflows/ci.yml`) runs on every pull request and every push to `main`:
+CI (`.github/workflows/ci.yml`) is switched off for now (since 2026-12-13); `gh workflow enable ci.yml`
+turns it back on. When on, it runs on every pull request and every push to `main`:
 
 - `check`: the Seed firmware's `make check`, which builds it with the touchscreen's protocol,
   effects and tuner code.
