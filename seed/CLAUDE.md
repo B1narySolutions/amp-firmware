@@ -37,7 +37,7 @@ make -f tests/Makefile test-a2        # A2-Lite vs upstream NAM, per model
 python3 -B tests/test_convert_a2.py   # converter only
 ```
 
-Without the downloaded models, `make test` runs only `nam_processor_test`, `cab_filter_test`, `output_controls_test`, `board_test` and the pattern checker's tests, and says what it skipped.
+Without the downloaded models, `make test` runs only `nam_processor_test`, `cab_filter_test`, `output_controls_test`, `board_test`, the pattern checker's tests and the amp list test, and says what it skipped.
 
 ## Enforced checks
 
@@ -47,6 +47,7 @@ CI (the repository root's `.github/workflows/ci.yml`) is switched off for now, s
 - **Bit-identical engine.** `engine_digest_test` compares every output bit, per amp and through the whole audio path, with `tests/engine_digests.txt`. Run `make update-engine-digests` only for a change meant to alter the output, and say why in the commit.
 - **Accuracy.** The engine must stay within `make test` tolerance of upstream NAM on all five amps.
 - **No allocation while processing.** The host tests assert it through `tests/allocation_guard.h`, which counts every form of `operator new`; any new processing path gets the same assert. Every `Process` is `noexcept`. On the board, `main.cpp`'s `operator new` counts allocations made during the audio callback, and `make hwtest` fails a run that reports one.
+- **Amp list.** `tests/test_amp_list.py` fails if the touchscreen's built-in amps (`ui_effects_data.c`) differ from `models/amps.json` in name or order.
 - **Memory budgets.** `make check-size` holds each image's AXI SRAM (code, models and static data; the heap gets what's left) and other RAM to `make/size_limits.json`. `a2_test` holds each model's heap to `kModelHeapBudget`. Raise a budget only in the change that needs it, with the reason.
 - **Banned patterns.** `make check-patterns` (`scripts/check_patterns.py`) rejects `memcpy`/`memset`/`std::copy`/`std::fill`, libm calls and heap allocation in `src/audio/` and `src/models/`, and relaxed float flags in the build files. A deliberate use carries a `// check-patterns: allow <rule>: <reason>` marker.
 - **Formatting.** Every C/C++ file under `src/` and `tests/` must be clang-formatted, with the version CI pins (`CLANG_FORMAT_VERSION` in the `Makefile`).
@@ -65,6 +66,7 @@ Signal path, top to bottom:
 - `src/audio/cab_filter.*`: `CabFilter`, a fixed six-biquad speaker EQ that `NamAudio` runs on the model's output (never in bypass). Each amp load turns it on, or off for an amp whose `includes_cabinet` is set in `models/amps.json`, and `C` toggles it. Its coefficients are designed at compile time with constexpr Taylor series (`constexpr_math.h`) so the firmware doesn't link libm's `sin`/`cos`/`pow` (about 13 KB of flash).
 - `src/audio/output_controls.*`: `OutputControls`, the rev 1 board's volume and tone knobs, which `NamAudio` applies to its final output (in bypass too). The rev 2 board has none, so they stay fully up, an exact pass-through. Volume is a cubic audio taper; tone is two one-pole low-passes whose coefficient is interpolated from a compile-time table that ends in an exact pass-through. Knob moves glide with a 20 ms time constant.
 - `src/board/`: the rev 2 audio board (amp-hardware's `legacy/audio-board/rev2`): its pins, the `5V_SENSE` gate, headphone-detect debounce, the output stage (fades, limiting, speaker level and `SPK_EN`) and the watchdog. `tests/board_test.cpp` covers all but the pins and watchdog. The firmware for rev 1 is the tag `audio-board-rev1`; `src/hwtest/` is still for rev 1.
+- `src/audio/audio_format.h`: the one sample rate and block size. `static_assert`s hold the effects, the tuner, the models and the codec setting to it.
 - `src/audio/constexpr_math.h`: the compile-time Taylor series both filters use for their designs.
 - `src/audio/nam_processor.*`: `NamProcessor` owns one `AmpModel`, validates the sample rate and block size, and commits a new model only after `Reset` succeeds.
 - `src/models/amp_model.h`: the `AmpModel` interface. `Reset` may allocate and throw; `Process` is `noexcept` and must never allocate.

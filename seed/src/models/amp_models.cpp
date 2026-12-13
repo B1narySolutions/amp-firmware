@@ -1,5 +1,6 @@
 #include "models/amp_models.h"
 
+#include "audio/audio_format.h"
 #include "embedded_a2_data.h"
 #include "models/a2_lite.h"
 #include <iterator>
@@ -20,6 +21,9 @@ static constexpr bool ModelsMatchAmpIds() {
     return true;
 }
 static_assert(ModelsMatchAmpIds(), "models/amps.json does not match AmpId or the engine");
+
+// scripts/convert_a2.py only accepts 48 kHz captures.
+static_assert(audio_format::kSampleRate == 48000.0, "The amp models only run at 48 kHz");
 
 // Looks up an amp's embedded model (AmpIds start at 1); nullptr if invalid.
 static const embedded_a2::Model *FindModel(AmpId id) {

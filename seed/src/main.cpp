@@ -19,6 +19,7 @@
 
 daisy::DaisySeed seed;
 static NamAudio audio;
+static_assert(static_cast<double>(fx::kSampleRate) == NamAudio::kSampleRate, "The effects are built for another sample rate");
 static std::atomic<uint32_t> audio_callbacks{0};
 static std::atomic<uint32_t> max_callback_us{0};
 static std::atomic<uint32_t> total_callback_us{0};
@@ -84,6 +85,8 @@ static daisy::GPIO headphone_pin;
 static daisy::GPIO speaker_pin;
 static SupplyGate supply_gate;
 static Debounce headphone_detect(20, true);
+// It and the supply gate count blocks as milliseconds.
+static_assert(NamAudio::kBlockSize * 1000 == NamAudio::kSampleRate, "Blocks must last 1 ms");
 static OutputStage output_stage;
 static std::atomic<bool> supply_good{false};
 static std::atomic<bool> headphones_in{true};
@@ -340,6 +343,7 @@ static void InitHardware() {
     headphone_pin.Init(rev2::kHeadphoneDetect, daisy::GPIO::Mode::INPUT, daisy::GPIO::Pull::PULLUP);
 
     // Audio format: 48 kHz, 48-sample blocks.
+    static_assert(NamAudio::kSampleRate == 48000.0, "The codec is set to 48 kHz below");
     seed.SetAudioSampleRate(daisy::SaiHandle::Config::SampleRate::SAI_48KHZ);
     seed.SetAudioBlockSize(NamAudio::kBlockSize);
 

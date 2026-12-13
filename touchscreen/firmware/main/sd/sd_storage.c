@@ -1,6 +1,7 @@
 #include "sd_storage.h"
 
 #include <stdio.h>
+#include "board_pins.h"
 #include "driver/sdspi_host.h"
 #include "driver/spi_common.h"
 #include "esp_log.h"
@@ -11,10 +12,6 @@
 #include "sdmmc_cmd.h"
 
 static const char *TAG = "sd";
-
-#define PIN_MOSI GPIO_NUM_11
-#define PIN_SCK  GPIO_NUM_12
-#define PIN_MISO GPIO_NUM_13
 
 static sdmmc_card_t *s_card;
 static const char *s_status = "not mounted yet";
@@ -36,9 +33,9 @@ bool sd_mount(void) {
 
     sdmmc_host_t host = SDSPI_HOST_DEFAULT();
     const spi_bus_config_t bus = {
-        .mosi_io_num = PIN_MOSI,
-        .miso_io_num = PIN_MISO,
-        .sclk_io_num = PIN_SCK,
+        .mosi_io_num = PIN_SD_MOSI,
+        .miso_io_num = PIN_SD_MISO,
+        .sclk_io_num = PIN_SD_SCK,
         .quadwp_io_num = -1,
         .quadhd_io_num = -1,
         .max_transfer_sz = 4096,

@@ -18,6 +18,7 @@
 // run and knobs reply with a DATA line, the raw float32 recording and an END
 // line. Errors reply ERR <reason>. A 'B' byte reboots into DFU, as in the main
 // firmware, so make upload works from this firmware too.
+#include "audio/audio_format.h"
 #include "daisy_seed.h"
 #include "usbd_cdc.h"
 #include <array>
@@ -32,8 +33,8 @@ extern "C" USBD_HandleTypeDef hUsbDeviceFS;
 
 namespace {
 constexpr uint32_t kProtocolVersion = 1;
-constexpr uint32_t kSampleRate = 48000;
-constexpr size_t kBlockSize = 48;
+constexpr uint32_t kSampleRate = static_cast<uint32_t>(audio_format::kSampleRate);
+constexpr size_t kBlockSize = audio_format::kBlockSize;
 constexpr uint32_t kBlockBudgetUs = kBlockSize * 1000000 / kSampleRate;
 constexpr size_t kChannels = 2;
 // 20 s of stereo float32 is 7.7 MB per buffer; the SDRAM holds 64 MB.

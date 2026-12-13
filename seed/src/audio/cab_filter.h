@@ -1,5 +1,6 @@
 #pragma once
 
+#include "audio/audio_format.h"
 #include <array>
 #include <cstddef>
 
@@ -13,7 +14,7 @@
 class CabFilter {
   public:
     // The coefficients are designed at compile time for this rate only.
-    static constexpr double kSampleRate = 48000.0;
+    static constexpr double kSampleRate = audio_format::kSampleRate;
     static constexpr std::size_t kStages = 6;
 
     // Normalized biquad coefficients (a0 = 1).

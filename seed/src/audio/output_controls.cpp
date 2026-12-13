@@ -12,8 +12,8 @@ namespace {
 constexpr float kDeadband = 0.02f;
 
 // Each block moves this fraction of the way to the target per frame it
-// holds: a 20 ms time constant at 48 kHz.
-constexpr float kGlidePerFrame = 1.0f / 960.0f;
+// holds: a 20 ms time constant.
+constexpr float kGlidePerFrame = static_cast<float>(1.0 / (0.020 * OutputControls::kSampleRate));
 
 // Within this of its target, a glide lands on it. A one-pole glide otherwise
 // only approaches, and the fully open tone needs the exact end of the table.
