@@ -141,8 +141,8 @@ as `/sdcard/nam/.cache/<sha256>.a2l`. Golden tests compare against `convert_a2.p
 ## 8. Physical knobs
 
 2x Adafruit STEMMA QT rotary encoder (seesaw ATSAMD09) on header H1 (the shared touch bus,
-since no other pins are free). Knob 1 at 0x36: master volume, push = mute. Knob 2 at 0x37 (A0
-address jumper): the parameter open in the slider, else the selected effect's first knob;
+since no other pins are free). Knob 1 at 0x37 (A0 address jumper): master volume, push = mute. Knob 2 at
+0x36: the parameter open in the slider, else the selected effect's first knob;
 push = bypass the selected effect. Both INT pins to GPIO6, so the bus is only read when a knob
 moves. Touch latency must stay within 10 % of the baseline.
 

@@ -125,8 +125,8 @@ static void pot_poll(void) {
 
 // ---------------------------------------------------------------------------------------------
 // Adafruit 5880/4991 seesaw encoders, polled over the four-wire STEMMA QT bus.
-// Register definitions follow Adafruit's seesaw driver. The raw direction of
-// product 5880 is inverted so clockwise increases the control.
+// Register definitions follow Adafruit's seesaw driver. The raw seesaw delta is used as is,
+// which on our knobs makes clockwise increase the control.
 #if CONFIG_KNOBS_ENCODERS
 #define SS_STATUS_BASE 0x00
 #define SS_STATUS_HW_ID 0x01
@@ -270,7 +270,7 @@ static void knobs_task(void *arg) {
                 e->attempted = true;
                 e->last_probe_ms = now;
                 if (!encoder_connect(e, bus) && first)
-                    ESP_LOGW(TAG, "encoder missing at 0x%02X; parameter board needs A0 closed for 0x37",
+                    ESP_LOGW(TAG, "encoder missing at 0x%02X; master board needs A0 closed for 0x37",
                              e->addr);
             }
             if (e->present) {
