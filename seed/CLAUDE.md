@@ -37,7 +37,7 @@ make -f tests/Makefile test-a2        # A2-Lite vs upstream NAM, per model
 python3 -B tests/test_convert_a2.py   # converter only
 ```
 
-Without the downloaded models, `make test` runs only `nam_processor_test`, `cab_filter_test`, `output_controls_test`, `board_test` and the pattern checker's tests, and says what it skipped.
+Without the downloaded models, `make test` runs only `nam_processor_test`, `cab_filter_test`, `output_controls_test`, `board_test`, the pattern checker's tests and the amp list test, and says what it skipped.
 
 ## Enforced checks
 
