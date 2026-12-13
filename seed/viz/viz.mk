@@ -28,10 +28,14 @@ $(VENV_STAMP): viz/requirements.txt
 	$(VENV)/bin/pip install --quiet -r viz/requirements.txt
 	@touch $@
 
-.PHONY: viz venv
+.PHONY: viz viz-report venv
 venv: $(VENV_STAMP)
 
 viz: $(VIZ_RENDER) $(VENV_STAMP) $(A2_MODELS)
 	$(VENV)/bin/python -B viz/figures.py
+
+# Light, print-sized figures for the written report, in build/viz/report/.
+viz-report: $(VIZ_RENDER) $(VENV_STAMP) $(A2_MODELS)
+	$(VENV)/bin/python -B viz/report_figures.py
 
 -include $(VIZ_REF_OBJECTS:.o=.d)
