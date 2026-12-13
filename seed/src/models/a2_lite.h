@@ -102,15 +102,20 @@ class A2Lite final : public AmpModel {
         // Views into the weight stream; see the layout above.
         // taps is [tap][in][out]; residual is [out][in].
         const float *taps = nullptr;
-        const float *bias = nullptr;
         const float *conditioning = nullptr;
         const float *residual = nullptr;
-        const float *residual_bias = nullptr;
+        // The convolution's bias, plus what the residual biases of the layers
+        // before add to this layer's sums; see FoldResidualBiases.
+        float bias[a2_lite::kChannels] = {};
         int kernel_size = 0;
         int dilation = 0;
         DelayLine history;
     };
 
+    // Sets each layer's bias. A layer's residual bias adds a constant to every
+    // later layer's input, so instead of adding it every frame, delay lines
+    // leave it out and each bias makes up for what its taps then miss.
+    void FoldResidualBiases();
     // Sets all history to its state after endless silence.
     void Prewarm();
     // Dilated convolution, activation, skip sum and residual for one layer,

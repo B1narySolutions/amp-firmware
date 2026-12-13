@@ -36,6 +36,9 @@ CPPFLAGS += $(FIRMWARE_WARNINGS)
 # turning A2-Lite's per-call weight copies and per-block fills into calls
 # to them; plain loops compile to word loads and stores.
 $(BUILD_DIR)/a2_lite.o: CPPFLAGS += -fno-tree-loop-distribute-patterns
+# libDaisy's flags include -fno-move-loop-invariants, which leaves A2-Lite's
+# 0.01 slope being reloaded for every frame. Let GCC load it once per layer.
+$(BUILD_DIR)/a2_lite.o: CPPFLAGS += -fmove-loop-invariants
 
 # make upload PROFILE=1 adds A2-Lite per-layer cycle counters, printed every 5 s.
 # The stamp changes only when PROFILE does, and rebuilds the objects then.

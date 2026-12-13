@@ -89,19 +89,42 @@ A2Lite::A2Lite(const float *weights) : input_projection_(weights) {
         layer.kernel_size = kKernelSizes[i];
         layer.dilation = kDilations[i];
 
-        // Point at each piece of this layer's weights, in stream order.
+        // Point at each piece of this layer's weights, in stream order. The
+        // two biases, after the taps and the residual, are folded in below.
         layer.taps = next;
-        layer.bias = layer.taps + layer.kernel_size * kWeightsPerTap;
-        layer.conditioning = layer.bias + kChannels;
+        layer.conditioning = layer.taps + layer.kernel_size * kWeightsPerTap + kChannels;
         layer.residual = layer.conditioning + kChannels;
-        layer.residual_bias = layer.residual + kChannels * kChannels;
         next += LayerWeightCount(layer.kernel_size);
     }
+    FoldResidualBiases();
 
     // The head's weights come last.
     head_taps_ = next;
     head_bias_ = next[kHeadTaps * kChannels];
     head_scale_ = next[kHeadTaps * kChannels + 1];
+}
+
+void A2Lite::FoldResidualBiases() {
+    // Sum of the residual biases so far: what this layer's history leaves out.
+    // Double, so that each bias is rounded only once.
+    double left_out[kChannels] = {};
+    for (auto &layer : layers_) {
+        const float *bias = layer.taps + layer.kernel_size * kWeightsPerTap;
+        const float *residual_bias = layer.residual + kChannels * kChannels;
+
+        // Add the convolution of that constant to the layer's own bias.
+        for (int out = 0; out < kChannels; ++out) {
+            double folded = static_cast<double>(bias[out]);
+            for (int tap = 0; tap < layer.kernel_size; ++tap)
+                for (int in = 0; in < kChannels; ++in)
+                    folded += static_cast<double>(layer.taps[tap * kWeightsPerTap + in * kChannels + out]) * left_out[in];
+            layer.bias[out] = static_cast<float>(folded);
+        }
+
+        // The next layer's history also leaves out this layer's residual bias.
+        for (int out = 0; out < kChannels; ++out)
+            left_out[out] += static_cast<double>(residual_bias[out]);
+    }
 }
 
 void A2Lite::Reset(int max_block_size) {
@@ -143,12 +166,9 @@ void A2Lite::Prewarm() {
         }
 
         // Residual projection gives the next layer's constant input.
-        for (int out = 0; out < kChannels; ++out) {
-            float update = layer.residual_bias[out];
+        for (int out = 0; out < kChannels; ++out)
             for (int in = 0; in < kChannels; ++in)
-                update += layer.residual[out * kChannels + in] * a[in];
-            residual[out] += update;
-        }
+                residual[out] += layer.residual[out * kChannels + in] * a[in];
     }
 
     // The head sees the final skip sum as a constant.
@@ -163,8 +183,8 @@ void A2Lite::Prewarm() {
 // each sum from `bias` instead of reading back a bias-filled activation.
 // Fusing ProcessLayer's output stage into the last call was also measured
 // slower (~1.8% per block): kernel-6 layers end on a two-tap pass, whose 18
-// tap weights plus the 15 output-stage constants exceed the 32 FPU
-// registers, and the per-frame spills cost more than the saved reload.
+// tap weights plus the output stage's constants and running sums exceed the 32
+// FPU registers, and the per-frame spills cost more than the saved reload.
 template <int kTaps, bool kFromBias> static void AccumulateTaps(float *activation, const float *bias, const float *weights, const float *history, int history_stride, int frame_count) {
     // Copy the weights and bias to locals so they stay in registers.
     float w[kTaps * kWeightsPerTap];
@@ -210,13 +230,12 @@ constexpr bool EveryKernelHasTwoTaps() {
 static_assert(EveryKernelHasTwoTaps(), "ProcessLayer starts each layer with a two-tap pass");
 
 template <bool kIsLast> void A2Lite::FinishLayer(const Layer &layer, const float *activation, const float *conditioning, const float *layer_input, float *skip, float *next_input, int frame_count) {
-    // Input conditioning, leaky ReLU, skip connection, and the 1x1 residual
-    // projection back onto the layer input, which gives the next layer's
-    // input. The last layer has no next layer, so it skips the projection.
+    // Input conditioning, leaky ReLU, the 1x1 residual projection back onto
+    // the layer input, which gives the next layer's input, and the skip
+    // connection. The last layer has no next layer, so it skips the projection.
 
     // Copy the per-layer constants to locals so they stay in registers.
     const float c0 = layer.conditioning[0], c1 = layer.conditioning[1], c2 = layer.conditioning[2];
-    const float rb0 = layer.residual_bias[0], rb1 = layer.residual_bias[1], rb2 = layer.residual_bias[2];
     float r[kWeightsPerTap];
     for (int i = 0; i < kWeightsPerTap; ++i)
         r[i] = layer.residual[i];
@@ -233,20 +252,27 @@ template <bool kIsLast> void A2Lite::FinishLayer(const Layer &layer, const float
         a1 = LeakyRelu(a1);
         a2 = LeakyRelu(a2);
 
+        // Residual: add the projected activation to the layer input, writing
+        // the sum into the next layer's history. The residual bias is already
+        // in the later layers' biases. All three sums come before the stores,
+        // which the compiler must assume could change what they read, so it
+        // can interleave the sums. With the skip sum first instead, GCC adds
+        // three register moves per frame.
+        if constexpr (!kIsLast) {
+            const float n0 = layer_input[0] + r[0] * a0 + r[1] * a1 + r[2] * a2;
+            const float n1 = layer_input[1] + r[3] * a0 + r[4] * a1 + r[5] * a2;
+            const float n2 = layer_input[2] + r[6] * a0 + r[7] * a1 + r[8] * a2;
+            next_input[0] = n0;
+            next_input[1] = n1;
+            next_input[2] = n2;
+            layer_input += kChannels;
+            next_input += kChannels;
+        }
+
         // Add to the skip sum.
         skip[0] += a0;
         skip[1] += a1;
         skip[2] += a2;
-
-        // Residual: add the projected activation to the layer input, writing
-        // the sum into the next layer's history.
-        if constexpr (!kIsLast) {
-            next_input[0] = layer_input[0] + (rb0 + r[0] * a0 + r[1] * a1 + r[2] * a2);
-            next_input[1] = layer_input[1] + (rb1 + r[3] * a0 + r[4] * a1 + r[5] * a2);
-            next_input[2] = layer_input[2] + (rb2 + r[6] * a0 + r[7] * a1 + r[8] * a2);
-            layer_input += kChannels;
-            next_input += kChannels;
-        }
     }
 }
 
