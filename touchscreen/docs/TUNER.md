@@ -71,7 +71,7 @@ only with `SLP_RX_TUNER`, which the Seed's build defines.
 | File | |
 |---|---|
 | `seed-dsp/tuner.{h,cpp}`, `seed-dsp/test_tuner.cpp` | the detector and its tests |
-| `seed/src/main.cpp` | feeding it, `SET_TUNER`, the mute, `TUNER` frames, the 2.5 s timeout |
+| `seed/src/link/touchscreen_link.cpp` | feeding it, `SET_TUNER`, the mute, `TUNER` frames, the 2.5 s timeout |
 | `firmware/main/seed_link_proto/` | the two messages and the `HAS_TUNER` status bit |
 | `firmware/main/seed_link.{h,c}` | `seed_link_set_tuner`, `seed_link_get_tuner` |
 | `firmware/main/ui/ui_tuner.{h,c}`, `tuner_note.{h,c}` | the page and its arithmetic |
