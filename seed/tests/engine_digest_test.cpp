@@ -4,6 +4,8 @@
 // tests/engine_digests.txt, for each amp alone and through the whole audio
 // path (trims, cabinet, knobs). a2_test only checks a tolerance against
 // upstream NAM; this catches any change to the bits, such as a reordered sum.
+// The digests are of 48-sample blocks, the firmware's size; the engine must
+// also give the same bits at other sizes, which take its leftover-frame paths.
 // When a change is meant to alter the output, rerun with --update (make
 // update-engine-digests) and say why in the commit.
 //
@@ -13,6 +15,7 @@
 // so its bits differ.
 #include "audio/nam_audio.h"
 #include "models/amp_models.h"
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstdio>
@@ -65,14 +68,14 @@ static uint64_t Digest(const std::vector<float> &samples) {
     return hash;
 }
 
-static uint64_t EngineDigest(AmpId amp) {
+static uint64_t EngineDigest(AmpId amp, int block) {
     auto model = CreateAmpModel(amp);
-    model->Reset(kBlock);
+    model->Reset(block);
     std::vector<float> input(kSamples), output(kSamples);
     for (int i = 0; i < kSamples; ++i)
         input[i] = DigestInput(i);
-    for (int offset = 0; offset < kSamples; offset += kBlock)
-        model->Process(&input[offset], &output[offset], kBlock);
+    for (int offset = 0; offset < kSamples; offset += block)
+        model->Process(&input[offset], &output[offset], std::min(block, kSamples - offset));
     return Digest(output);
 }
 
@@ -110,7 +113,17 @@ int main(int argc, char **argv) {
     std::ostringstream actual;
     for (int id = 1; id <= kAmpCount; ++id) {
         const AmpId amp = static_cast<AmpId>(id);
-        actual << AmpName(amp) << '\t' << Hex(EngineDigest(amp)) << '\t' << Hex(ChainDigest(amp)) << '\n';
+        const uint64_t engine = EngineDigest(amp, kBlock);
+        actual << AmpName(amp) << '\t' << Hex(engine) << '\t' << Hex(ChainDigest(amp)) << '\n';
+
+        // Block size must not change the bits. Sizes 1, 17 and 50 leave one or
+        // two frames over when the engine works in fours; 7 leaves three.
+        for (int block : {1, 7, 17, 50}) {
+            if (EngineDigest(amp, block) != engine) {
+                std::cerr << AmpName(amp) << ": " << block << "-sample blocks don't give the same bits as " << kBlock << "-sample blocks.\n";
+                return 1;
+            }
+        }
     }
 
     // Save new digests, or compare with the saved ones.
