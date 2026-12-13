@@ -31,12 +31,18 @@ which already implemented upstream's equations by hand.
 | 5 | Seed each layer's sums from the bias; mirror only the frames taps read; no per-frame wrap check in `Push` | `a31f73e` | 583 us | -9 us (-1.5%) | Yes |
 | 6 | Keep hot loops off newlib-nano's byte-at-a-time `memcpy`/`memset` | `ba72034` | **552 us** | -31 us (-5.3%) | Yes |
 | 7 | Bypass skips the model (bypass only) | `3dc2317` | 3 us in bypass | -549 us in bypass | Yes |
+| 8 | Each layer writes its output straight into the next layer's delay line, and the skip sums build up in the head's, instead of being copied in; the last layer skips its unused output | `e298661` | 575 to 537 us with the cabinet EQ, 562 to 524 us without | **-38 us** (-6.6%) | Yes |
 
 In row 2, the clock boost alone accounts for roughly 1300 to 1083 us
 (400/480); the restructure accounts for the rest, about -42%. That split is
 an estimate; only the combined result was recorded.
 
-Overall, the first working engine went from about 1300 us (over budget) to
+Row 8's times aren't comparable with the rows above: the firmware now also
+runs the touchscreen link, effects and tuner, which add to the callback.
+Both were measured on 2026-12-13 in the `audio-board-rev1` firmware, with
+only the engine swapped, and all five amps saved the same.
+
+Up to row 7, the first working engine went from about 1300 us (over budget) to
 552 us: 2.4x faster, with about 438 us of peak headroom and no overruns.
 Peak callback time is about 562 us.
 
@@ -50,7 +56,7 @@ Other gains:
 
 ## Where the time goes
 
-At 552 us, A2-Lite takes about 264k of the 480k cycles per block:
+At 552 us (before row 8), A2-Lite takes about 264k of the 480k cycles per block:
 
 | Stage | Cycles/block | Share |
 | --- | --- | --- |
@@ -76,7 +82,7 @@ Each was measured on the Seed and reverted.
 
 ## Accuracy
 
-Every change in rows 4-7 is bit-identical to the engine before it, across
+Every change in rows 4-8 is bit-identical to the engine before it, across
 block sizes 1-256. All versions match upstream NAM renders within
 `make test` tolerance (max error at most 5.4e-6).
 

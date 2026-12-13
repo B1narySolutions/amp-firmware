@@ -48,32 +48,23 @@ void A2Lite::DelayLine::Fill(const float *frame) {
         std::copy(frame, frame + kChannels, &samples[i]); // check-patterns: allow mem-copy: a memmove call, but Fill runs only from Prewarm in Reset, never per block.
 }
 
-void A2Lite::DelayLine::Store(int index, const float *frames, int frame_count) {
-    // Copy the frames into the ring.
-    float *primary = &samples[static_cast<std::size_t>(index) * kChannels];
-    for (int i = 0; i < frame_count * kChannels; ++i)
-        primary[i] = frames[i];
-
-    // Copy any that land in [0, mirror) again after the ring's end.
-    float *copy = primary + static_cast<std::size_t>(period) * kChannels;
-    for (int i = 0; i < (std::min(index + frame_count, mirror) - index) * kChannels; ++i)
-        copy[i] = frames[i];
-}
-
-int A2Lite::DelayLine::Push(const float *frames, int frame_count) {
-    // At most two runs: up to the end of the ring, then from its start.
-    // frame_count never exceeds one block, which is at most `period`.
+int A2Lite::DelayLine::Commit(int frame_count) {
+    // frame_count never exceeds one block, which is at most `period` and `mirror`.
     const int start = write;
-    const int first = std::min(frame_count, period - write);
+    const int end = start + frame_count;
+    float *ring = samples.data();
+    float *mirrored = ring + static_cast<std::size_t>(period) * kChannels;
 
-    // Store up to the ring's end, then wrap to the start for the rest.
-    Store(write, frames, first);
-    Store(0, frames + first * kChannels, frame_count - first);
+    // Frames written past the ring's end are in the mirror; copy them to the ring's start.
+    for (int i = 0; i < (end - period) * kChannels; ++i)
+        ring[i] = mirrored[i];
+
+    // Frames written in [0, mirror) also need their copy past the ring's end.
+    for (int i = start * kChannels; i < std::min(end, mirror) * kChannels; ++i)
+        mirrored[i] = ring[i];
 
     // Advance the write position, wrapping at the end.
-    write += frame_count;
-    if (write >= period)
-        write -= period;
+    write = end >= period ? end - period : end;
     return start;
 }
 
@@ -115,9 +106,7 @@ void A2Lite::Reset(int max_block_size) {
     // The head fetches a window per tap.
     head_history_.Resize(kHeadTaps - 1, block, block);
 
-    // Allocate the per-block working buffers, then prewarm the delay lines to their silent steady state.
-    residual_.assign(static_cast<std::size_t>(block) * kChannels, 0.0f);
-    skip_.assign(static_cast<std::size_t>(block) * kChannels, 0.0f);
+    // Allocate the per-block working buffer, then prewarm the delay lines to their silent steady state.
     activation_.assign(static_cast<std::size_t>(block) * kChannels, 0.0f);
     Prewarm();
 }
@@ -212,9 +201,50 @@ constexpr bool EveryKernelHasTwoTaps() {
 }
 static_assert(EveryKernelHasTwoTaps(), "ProcessLayer starts each layer with a two-tap pass");
 
-void A2Lite::ProcessLayer(Layer &layer, const float *conditioning, int frame_count) {
-    // Save this block of layer input into the history.
-    const int start = layer.history.Push(residual_.data(), frame_count);
+template <bool kIsLast> void A2Lite::FinishLayer(const Layer &layer, const float *activation, const float *conditioning, const float *layer_input, float *skip, float *next_input, int frame_count) {
+    // Input conditioning, leaky ReLU, skip connection, and the 1x1 residual
+    // projection back onto the layer input, which gives the next layer's
+    // input. The last layer has no next layer, so it skips the projection.
+
+    // Copy the per-layer constants to locals so they stay in registers.
+    const float c0 = layer.conditioning[0], c1 = layer.conditioning[1], c2 = layer.conditioning[2];
+    const float rb0 = layer.residual_bias[0], rb1 = layer.residual_bias[1], rb2 = layer.residual_bias[2];
+    float r[kWeightsPerTap];
+    for (int i = 0; i < kWeightsPerTap; ++i)
+        r[i] = layer.residual[i];
+
+    for (int t = 0; t < frame_count; ++t, activation += kChannels, skip += kChannels) {
+        // Add the conditioning input to the convolution sums.
+        const float x = conditioning[t];
+        float a0 = activation[0] + c0 * x;
+        float a1 = activation[1] + c1 * x;
+        float a2 = activation[2] + c2 * x;
+
+        // Nonlinearity.
+        a0 = LeakyRelu(a0);
+        a1 = LeakyRelu(a1);
+        a2 = LeakyRelu(a2);
+
+        // Add to the skip sum.
+        skip[0] += a0;
+        skip[1] += a1;
+        skip[2] += a2;
+
+        // Residual: add the projected activation to the layer input, writing
+        // the sum into the next layer's history.
+        if constexpr (!kIsLast) {
+            next_input[0] = layer_input[0] + (rb0 + r[0] * a0 + r[1] * a1 + r[2] * a2);
+            next_input[1] = layer_input[1] + (rb1 + r[3] * a0 + r[4] * a1 + r[5] * a2);
+            next_input[2] = layer_input[2] + (rb2 + r[6] * a0 + r[7] * a1 + r[8] * a2);
+            layer_input += kChannels;
+            next_input += kChannels;
+        }
+    }
+}
+
+void A2Lite::ProcessLayer(Layer &layer, const float *conditioning, float *skip, float *next_input, int frame_count) {
+    // Add this block of layer input, already written in place, to the history.
+    const int start = layer.history.Commit(frame_count);
 
     // Dilated convolution. Tap i reads (kernel_size - 1 - i) * dilation
     // frames back; consecutive taps are one dilation apart. Every kernel
@@ -232,45 +262,17 @@ void A2Lite::ProcessLayer(Layer &layer, const float *conditioning, int frame_cou
     if (tap < layer.kernel_size)
         AccumulateTaps<1, false>(activation, layer.bias, layer.taps + tap * kWeightsPerTap, window(tap), history_stride, frame_count);
 
-    // Input conditioning, leaky ReLU, skip connection, and the 1x1 residual
-    // projection back onto the layer input.
-
-    // Copy the per-layer constants to locals so they stay in registers.
-    const float c0 = layer.conditioning[0], c1 = layer.conditioning[1], c2 = layer.conditioning[2];
-    const float rb0 = layer.residual_bias[0], rb1 = layer.residual_bias[1], rb2 = layer.residual_bias[2];
-    float r[kWeightsPerTap];
-    for (int i = 0; i < kWeightsPerTap; ++i)
-        r[i] = layer.residual[i];
-    float *residual = residual_.data();
-    float *skip = skip_.data();
-
-    for (int t = 0; t < frame_count; ++t, activation += kChannels, residual += kChannels, skip += kChannels) {
-        // Add the conditioning input to the convolution sums.
-        const float x = conditioning[t];
-        float a0 = activation[0] + c0 * x;
-        float a1 = activation[1] + c1 * x;
-        float a2 = activation[2] + c2 * x;
-
-        // Nonlinearity.
-        a0 = LeakyRelu(a0);
-        a1 = LeakyRelu(a1);
-        a2 = LeakyRelu(a2);
-
-        // Add to the skip sum.
-        skip[0] += a0;
-        skip[1] += a1;
-        skip[2] += a2;
-
-        // Residual: project the activation back onto the layer input.
-        residual[0] += rb0 + r[0] * a0 + r[1] * a1 + r[2] * a2;
-        residual[1] += rb1 + r[3] * a0 + r[4] * a1 + r[5] * a2;
-        residual[2] += rb2 + r[6] * a0 + r[7] * a1 + r[8] * a2;
-    }
+    // The last layer's output would go nowhere, so it only adds to the skip sums.
+    const float *layer_input = layer.history.Window(start, 0);
+    if (next_input)
+        FinishLayer<false>(layer, activation, conditioning, layer_input, skip, next_input, frame_count);
+    else
+        FinishLayer<true>(layer, activation, conditioning, layer_input, skip, next_input, frame_count);
 }
 
 void A2Lite::ProcessHead(float *output, int frame_count) {
-    // Save this block of skip sums into the head's history.
-    const int start = head_history_.Push(skip_.data(), frame_count);
+    // Add this block of skip sums, already written in place, to the head's history.
+    const int start = head_history_.Commit(frame_count);
 
     // Start each output sample from the head bias.
     const float bias = head_bias_;
@@ -303,21 +305,27 @@ void A2Lite::Process(const float *input, float *output, int frame_count) noexcep
     A2_PROFILE_START;
     const float *x = input;
 
-    // Input projection: expand each mono sample into kChannels values.
+    // Input projection: expand each mono sample into kChannels values, the
+    // first layer's input.
+    float *first_input = layers_[0].history.NextBlock();
     for (int t = 0; t < frame_count; ++t)
         for (int channel = 0; channel < kChannels; ++channel)
-            residual_[t * kChannels + channel] = input_projection_[channel] * x[t];
+            first_input[t * kChannels + channel] = input_projection_[channel] * x[t];
 
-    // Clear the skip sum; every layer adds into it.
-    // check-patterns: allow mem-copy: with -fno-tree-loop-distribute-patterns this compiles to a plain loop, not a memset call.
-    std::fill(skip_.begin(), skip_.begin() + static_cast<std::ptrdiff_t>(frame_count) * kChannels, 0.0f);
+    // Clear the skip sums, which sit in the head's history; every layer adds into them.
+    float *skip = head_history_.NextBlock();
+    for (int i = 0; i < frame_count * kChannels; ++i)
+        skip[i] = 0.0f;
     A2_PROFILE_LAP(profile::input_cycles);
 
-    // Run the whole block through each layer in turn.
-    for (std::size_t i = 0; i < layers_.size(); ++i) {
-        ProcessLayer(layers_[i], x, frame_count);
+    // Run the whole block through each layer in turn, each writing the next one's input.
+    constexpr std::size_t kLast = kLayers - 1;
+    for (std::size_t i = 0; i < kLast; ++i) {
+        ProcessLayer(layers_[i], x, skip, layers_[i + 1].history.NextBlock(), frame_count);
         A2_PROFILE_LAP(profile::layer_cycles[i]);
     }
+    ProcessLayer(layers_[kLast], x, skip, nullptr, frame_count);
+    A2_PROFILE_LAP(profile::layer_cycles[kLast]);
 
     // Head: 16-tap convolution of the skip sums down to the mono output.
     ProcessHead(output, frame_count);

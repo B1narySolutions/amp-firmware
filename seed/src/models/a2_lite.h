@@ -54,7 +54,10 @@ void EnableCycleCounter();
 // Each layer's delay line only holds that layer's own input, so a block is
 // processed layer by layer rather than sample by sample. Delay lines are
 // ring buffers whose first frames are mirrored past the end, so the windows
-// each tap pass reads are contiguous and taps are plain offsets.
+// each tap pass reads are contiguous and taps are plain offsets. Each layer
+// writes its output straight into the next layer's delay line, and the skip
+// sums build up in the head's, so the only copies are between a ring and its
+// mirror.
 class A2Lite final : public AmpModel {
   public:
     static constexpr std::size_t kWeights = a2_lite::WeightCount();
@@ -71,18 +74,20 @@ class A2Lite final : public AmpModel {
     struct DelayLine {
         std::vector<float> samples;
         int period = 0; // context frames plus one block
-        int mirror = 0; // longest span read from one window start
+        int mirror = 0; // longest span read from one window start, at least one block
         int write = 0;  // next frame to write, in [0, period)
 
         void Resize(int context_frames, int max_block_size, int read_span);
         // Sets every stored frame to `frame`.
         void Fill(const float *frame);
-        // Stores frames at the write position and returns that position.
-        int Push(const float *frames, int frame_count);
-        // Stores a run of frames at `index` that does not wrap, plus its
-        // mirror copy where it overlaps [0, mirror).
-        void Store(int index, const float *frames, int frame_count);
-        // Address of the frame `frames_back` before `start` (a Push result).
+        // Where to write the next block: room for one whole block of
+        // contiguous frames, running into the mirror if it passes the ring's
+        // end. Call Commit once they are written, before reading any window.
+        float *NextBlock() { return &samples[static_cast<std::size_t>(write) * a2_lite::kChannels]; }
+        // Adds the frames written at NextBlock to the ring, updating the
+        // second copy of any that have one, and returns their start position.
+        int Commit(int frame_count);
+        // Address of the frame `frames_back` before `start` (a Commit result).
         // If start - frames_back is negative, the window begins near the
         // ring's end; the mirror keeps reads from it contiguous.
         const float *Window(int start, int frames_back) const {
@@ -108,9 +113,15 @@ class A2Lite final : public AmpModel {
 
     // Sets all history to its state after endless silence.
     void Prewarm();
-    // Dilated convolution, activation, skip sum and residual for one layer.
-    void ProcessLayer(Layer &layer, const float *conditioning, int frame_count);
-    // Turns the accumulated skip sums into the mono output.
+    // Dilated convolution, activation, skip sum and residual for one layer,
+    // whose input is already written at its history's NextBlock. The layer's
+    // output goes to `next_input`, which is null for the last layer.
+    void ProcessLayer(Layer &layer, const float *conditioning, float *skip, float *next_input, int frame_count);
+    // ProcessLayer's last stage, from the convolution sums on. A separate
+    // function so that ProcessLayer, which holds the inlined tap loops, isn't
+    // compiled twice: GCC then stops inlining them.
+    template <bool kIsLast> static void FinishLayer(const Layer &layer, const float *activation, const float *conditioning, const float *layer_input, float *skip, float *next_input, int frame_count);
+    // Turns the skip sums at the head history's NextBlock into the mono output.
     void ProcessHead(float *output, int frame_count);
 
     const float *input_projection_;
@@ -119,8 +130,6 @@ class A2Lite final : public AmpModel {
     float head_bias_;
     float head_scale_;
     DelayLine head_history_;
-    // Per-block working set of [frame][kChannels] values.
-    std::vector<float> residual_;
-    std::vector<float> skip_;
+    // One block of [frame][kChannels] convolution sums for the current layer.
     std::vector<float> activation_;
 };
