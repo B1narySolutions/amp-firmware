@@ -32,8 +32,8 @@
  * - On link loss the Seed keeps its last state: no muting and no defaults.
  * - Model upload: MODEL_BEGIN, then MODEL_CHUNKs in any order (a repeat is harmless), then
  *   MODEL_COMMIT. The Seed checks the CRC32 and answers MODEL_RESULT. Storing a model doesn't
- *   switch to it; SELECT_MODEL does. After a reboot the Seed holds none, so the ESP32
- *   uploads it again when it sees a new boot_id.
+ *   switch to it; SELECT_MODEL does. The Seed holds one model: MODEL_BEGIN discards the last, and
+ *   so does a reboot (a new boot_id). The ESP32 uploads a discarded model again to select it.
  */
 #ifndef SEED_LINK_PROTO_H
 #define SEED_LINK_PROTO_H

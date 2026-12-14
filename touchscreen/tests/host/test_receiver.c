@@ -68,6 +68,26 @@ static uint8_t esp_frame(slp_receiver_t *r, uint8_t type, const uint8_t *p, size
     return seq;
 }
 
+static uint32_t upload(slp_receiver_t *r, uint8_t id, const uint8_t *weights, uint32_t size) {
+    uint8_t p[SLP_MAX_PAYLOAD];
+    slp_model_begin_t b = { id, 1871, size, slp_crc32(0, weights, size), "Test amp" };
+    esp_frame(r, SLP_MODEL_BEGIN, p, slp_model_begin_pack(&b, p, sizeof(p)), SLP_FLAG_ACK_REQ);
+    for (uint32_t off = 0; off < size; off += SLP_CHUNK_MAX) {
+        slp_model_chunk_t c = { id, off, (uint8_t)(size - off < SLP_CHUNK_MAX ? size - off : SLP_CHUNK_MAX), weights + off };
+        esp_frame(r, SLP_MODEL_CHUNK, p, slp_model_chunk_pack(&c, p, sizeof(p)), SLP_FLAG_ACK_REQ);
+    }
+    slp_model_end_t e = { id, 0, 0 };
+    esp_frame(r, SLP_MODEL_COMMIT, p, slp_model_end_pack(&e, p, sizeof(p)), 0);
+    return b.crc32;
+}
+
+static bool selectable(slp_receiver_t *r, uint32_t hash) {
+    uint8_t p[SLP_MAX_PAYLOAD];
+    slp_select_model_t m = { SLP_MODEL_UPLOADED, 0, hash };
+    esp_frame(r, SLP_SELECT_MODEL, p, slp_select_model_pack(&m, p, sizeof(p)), 0);
+    return s_selected.hash == hash && s_selected_weights != NULL;
+}
+
 void test_receiver(void) {
     static uint8_t model_buf[7484];
     static const slp_builtin_t builtins[3] = { { 1, "Fender Twin65" }, { 2, "Vox AC30 Chimey" }, { 3, "Marshall JCM800 G5" } };
@@ -201,6 +221,16 @@ void test_receiver(void) {
     slp_model_begin_t big = { 4, 4000, 16000, 0, "too big" };
     esp_frame(&r, SLP_MODEL_BEGIN, p, slp_model_begin_pack(&big, p, sizeof(p)), SLP_FLAG_ACK_REQ);
     CHECK(slp_ack_unpack(last_out(SLP_ACK)->payload, 3, &a) && a.status == SLP_ERR_NO_MEMORY);
+
+    // A second model replaces the first, which can be selected again only after another upload:
+    // seed_link.c's seed_holds relies on this.
+    static uint8_t other[sizeof(weights)];
+    for (size_t i = 0; i < sizeof(other); i++) other[i] = (uint8_t)~weights[i];
+    CHECK(upload(&r, 5, weights, sizeof(weights)) == crc && selectable(&r, crc));
+    const uint32_t other_crc = upload(&r, 6, other, sizeof(other));
+    CHECK(selectable(&r, other_crc) && !selectable(&r, crc));
+    upload(&r, 7, weights, sizeof(weights));
+    CHECK(selectable(&r, crc) && !selectable(&r, other_crc));
 
     // 6. Silence for 3 s: link down (state untouched), HELLOs resume; a frame brings it back.
     const uint8_t vol_before = s_volume;

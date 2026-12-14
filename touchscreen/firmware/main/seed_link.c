@@ -110,8 +110,7 @@ typedef struct {
         uint8_t begin_seq, tries;
         int64_t deadline_us, retry_after_us;
         struct { bool used; uint8_t seq, tries; uint32_t off; int64_t sent_us; } win[UP_WINDOW];
-        uint32_t seed_has[8];       // hashes the Seed has stored since its boot
-        int seed_has_n;
+        uint32_t seed_holds;        // the one profile the Seed can select, 0 = none
     } up;
 } link_t;
 // In PSRAM (allocated in seed_link_init): internal RAM is reserved for what must be there.
@@ -319,11 +318,6 @@ static void builtin_name(uint8_t id, char *out, size_t len) {
 // ---------------------------------------------------------------------------------------------
 // Uploading SD amp profiles
 
-static bool seed_has(uint32_t hash) {
-    for (int i = 0; i < L->up.seed_has_n; i++) if (L->up.seed_has[i] == hash) return true;
-    return false;
-}
-
 static void publish_upload(int state, uint8_t pct, const char *note) {
     portENTER_CRITICAL(&s_mux);
     s_stats.upload_state = (uint8_t)state;
@@ -359,7 +353,7 @@ static void upload_start_if_needed(int64_t now) {
     rig_full_t r;
     rig_get_full(&r);
     const uint32_t hash = r.r.amp_sd_hash;
-    if (!hash || seed_has(hash) || L->up.state != UP_IDLE) return;
+    if (!hash || hash == L->up.seed_holds || L->up.state != UP_IDLE) return;
     if (hash == L->up.hash && now < L->up.retry_after_us) return;
     char name[64];
     const float *w = nam_store_weights(hash, name, sizeof(name));
@@ -376,6 +370,7 @@ static void upload_start_if_needed(int64_t now) {
     strlcpy(b.name, name, sizeof(b.name));
     uint8_t p[64];
     L->up.begin_seq = L->seq;
+    L->up.seed_holds = 0; // MODEL_BEGIN discards it
     send_frame(SLP_MODEL_BEGIN, p, slp_model_begin_pack(&b, p, sizeof(p)), SLP_FLAG_ACK_REQ);
     L->up.state = UP_BEGIN;
     L->up.deadline_us = now + UP_BEGIN_TIMEOUT_US;
@@ -469,9 +464,7 @@ static void upload_on_result(const slp_model_end_t *r) {
         upload_fail(r->status == SLP_ERR_CRC ? "CRC mismatch on the Seed" : "the Seed couldn't store the model");
         return;
     }
-    if (L->up.seed_has_n < (int)(sizeof(L->up.seed_has) / sizeof(L->up.seed_has[0]))) {
-        L->up.seed_has[L->up.seed_has_n++] = L->up.hash;
-    }
+    L->up.seed_holds = L->up.hash;
     L->up.state = UP_IDLE;
     L->pend_fx = true; // SELECT_MODEL again, now that the Seed holds it
     ESP_LOGI(TAG, "upload of %08lx verified by the Seed (CRC match)", (unsigned long)L->up.hash);
@@ -530,7 +523,7 @@ static void on_hello(const slp_frame_t *f) {
                  (unsigned long)h.sample_rate_hz, h.block_size, n);
         send_hello();                   // answer each new peer boot once
         slp_coal_invalidate(&L->coal);   // the peer has none of our values
-        L->up.seed_has_n = 0;            // nor any uploaded model
+        L->up.seed_holds = 0;            // nor any uploaded model
         if (L->up.state != UP_IDLE) {
             L->up.state = UP_IDLE;
             publish_upload(SEED_UPLOAD_NONE, 0, NULL);

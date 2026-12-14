@@ -77,7 +77,7 @@ class MockSeed:
         self.applied_snapshot = 0
         self.snapshots = []          # (time, id, reason, frames, complete)
         self.param_frames = []       # arrival times of SET_PARAMS, to show coalescing
-        self.uploads = {}            # hash -> name
+        self.uploads = {}            # hash -> name; like the Seed, holds at most one
         self.transfer = None
         self.clips = 0
         self.corrupt_left = 0
@@ -197,6 +197,7 @@ class MockSeed:
             if b["weight_count"] != A2_LITE_WEIGHTS:
                 self.ack(f, slp.ERR_REJECTED)
                 return
+            self.uploads.clear()
             self.transfer = dict(b, buf=bytearray(b["byte_count"]), got=0, t=time.monotonic())
             self.log("model_begin", name=b["name"], bytes=b["byte_count"], crc=f"{b['crc32']:08x}")
             self.ack(f, slp.OK)
