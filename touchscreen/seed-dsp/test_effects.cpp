@@ -687,6 +687,25 @@ static void TestRig() {
         CHECK(echo_pre == before && echo_post == !before && r.BeforeAmp(Rig::kDelay) == before,
               "rig: delay %s the amp, echo in pre %d, in post %d", before ? "before" : "after", echo_pre, echo_post);
     }
+    {
+        // The touchscreen can put every effect but the cabinet in the chain.
+        Rig r;
+        r.Init(dm.data(), rm.data(), cm.data());
+        r.SetFx(Rig::kDelay, true, 0);
+        const uint16_t base = uint16_t(Rig::kDelay) << 8;
+        const int16_t vals[4] = {30, 0, 100, 100};
+        for (uint16_t i = 0; i < 4; ++i)
+            r.SetParam(uint16_t(base | i), vals[i]);
+        const uint8_t order[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 11, Rig::kDelay};
+        r.SetChain(order, sizeof order);
+        auto out = impulse();
+        for (size_t s = 0; s + kBlock <= out.size(); s += kBlock) {
+            r.ProcessPre(out.data() + s, kBlock);
+            r.ProcessPost(out.data() + s, kBlock);
+        }
+        const size_t at = 100 + size_t(Delay::TimeMs(30) * 48.0);
+        CHECK(PeakDb(out, at - 2, at + 3) > -6, "rig: the last of %zu effects in the chain doesn't run", sizeof order);
+    }
     CHECK(Rig::Runs(Rig::kGate) && Rig::Runs(Rig::kReverb) && !Rig::Runs(3) && !Rig::Runs(Rig::kAmp), "rig: which effects it runs");
 }
 

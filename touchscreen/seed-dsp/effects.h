@@ -263,6 +263,7 @@ class Rig {
     // The link's effect ids (tools/param_ids.json). A parameter id is (effect << 8) | knob.
     enum : uint8_t { kGate = 1, kComp = 2, kDrive = 4, kAmp = 5, kChorus = 7, kDelay = 10, kReverb = 11 };
     static bool Runs(uint8_t fx);
+    static constexpr int kChainMax = 11; // every effect but the cabinet, which is always last
 
     // Memory: Delay::kMemFloats, Reverb::kMemFloats and Chorus::kMemFloats floats.
     void Init(float *delay_mem, float *reverb_mem, float *chorus_mem);
@@ -291,7 +292,6 @@ class Rig {
     // The chain order (effect ids, 0 = end; the default order until SetChain), double-buffered: SetChain
     // fills the spare copy and bumps the generation (32-bit: lock-free on the Seed, where 64-bit
     // atomics aren't); the audio thread keeps its last good copy if one changes under it.
-    static constexpr int kChainMax = 8;
     void LoadOrder();
 
     Gate gate_;

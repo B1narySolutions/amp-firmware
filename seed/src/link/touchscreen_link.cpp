@@ -115,6 +115,8 @@ static void StopTunerIfAbandoned() {
 // The rig keeps its own copy of the protocol's effect ids.
 static_assert(fx::Rig::kGate == int{SLP_FX_GATE} && fx::Rig::kComp == int{SLP_FX_COMP} && fx::Rig::kDrive == int{SLP_FX_DRIVE} && fx::Rig::kAmp == int{SLP_FX_AMP} && fx::Rig::kChorus == int{SLP_FX_CHORUS} && fx::Rig::kDelay == int{SLP_FX_DELAY} && fx::Rig::kReverb == int{SLP_FX_REVERB});
 
+static_assert(fx::Rig::kChainMax >= SLP_FX_COUNT - 1, "The rig can't hold the longest chain SET_CHAIN carries");
+
 // The effects, their knobs and the chain order, from the touchscreen's full UI. The rig ignores
 // the effects it doesn't run, the cabinet among them: the cabinet EQ keeps each amp's default
 // (NamAudio::LoadAmpModel).
