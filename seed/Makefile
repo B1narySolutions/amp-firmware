@@ -15,7 +15,7 @@ build: ## Build libDaisy and the firmware, with every amp model embedded (the de
 	$(MAKE) -f make/firmware.mk all
 
 # Flashes through the Daisy bootloader, installing it first if the Seed doesn't have it yet, and
-# backs up what was there (scripts/flash_boot.sh; --restore FILE puts an internal-flash backup back).
+# keeps a copy of each image it flashes (scripts/flash_boot.sh).
 # The running firmware enters the bootloader itself (else BOOT + RESET).
 upload: build ## Build and flash through the Daisy bootloader (PORT=... picks a port; PROFILE=1 adds cycle counts).
 	@command -v dfu-util >/dev/null || { echo 'Run make install first.'; exit 1; }
