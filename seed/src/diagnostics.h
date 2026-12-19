@@ -28,17 +28,34 @@ struct TimingSummary {
     uint32_t total_overruns = 0;
 };
 
-// Main loop. Enables the cycle counter (if profiling) and resets the 1 Hz report timer.
+/**
+ * @brief Enables the cycle counter (if profiling) and resets the 1 Hz report
+ *        timer (main loop).
+ */
 void Init();
-// Main loop. Prints the 1 Hz status line, board state, allocation errors, and
-// (when A2_LITE_PROFILE is defined) the 5 s per-layer cycle table.
+
+/**
+ * @brief Prints the 1 Hz status line, board state, allocation errors, and
+ *        (when A2_LITE_PROFILE is defined) the 5 s per-layer cycle table (main loop).
+ *
+ * @param seed     DaisySeed instance used to toggle the status LED.
+ * @param snapshot Current amp, cabinet, and board power/jack state.
+ */
 void ReportIfDue(daisy::DaisySeed &seed, const StatusSnapshot &snapshot);
-// Main loop. Last 1 Hz block timing and cumulative overruns since boot.
+
+/** @brief Returns the last 1 Hz block timing and cumulative overruns since boot (main loop). */
 TimingSummary Timing();
-// Main loop. True once the audio callback has run at least once.
+
+/** @brief Returns true once the audio callback has run at least once (main loop). */
 bool AudioCallbackRunning();
 
-// Audio callback. Marks entry/exit for the allocation guard and records block timing.
+/** @brief Marks entry into the audio callback for the allocation guard (audio callback). */
 void EnterAudioCallback() noexcept;
+
+/**
+ * @brief Marks exit from the audio callback and records block timing (audio callback).
+ *
+ * @param elapsed_us Elapsed wall-clock time for the block, in microseconds.
+ */
 void LeaveAudioCallback(uint32_t elapsed_us) noexcept;
 } // namespace diagnostics

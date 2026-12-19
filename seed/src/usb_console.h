@@ -19,10 +19,17 @@ struct Handlers {
     fx::Rig *rig;
 };
 
-// Main loop. Registers the USB receive interrupt callback.
+/**
+ * @brief Registers the USB receive interrupt callback (main loop).
+ *
+ * @param seed     Initialized DaisySeed instance.
+ * @param handlers Callbacks invoked from Poll() on the main loop.
+ */
 void Init(daisy::DaisySeed &seed, const Handlers &handlers);
-// Main loop. Applies any pending USB key commands.
+
+/** @brief Applies any pending USB key commands (main loop). */
 void Poll();
-// Main loop. Prints the key-bindings banner.
+
+/** @brief Prints the key-bindings banner over USB serial (main loop). */
 void PrintHeader();
 } // namespace usb_console
