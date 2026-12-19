@@ -1,0 +1,177 @@
+#include "diagnostics.h"
+#include "models/a2_lite.h"
+#include "usb_console.h"
+#include <atomic>
+#include <cstdlib>
+#include <new>
+
+namespace {
+std::atomic<uint32_t> audio_callbacks{0};
+std::atomic<uint32_t> max_callback_us{0};
+std::atomic<uint32_t> total_callback_us{0};
+std::atomic<uint32_t> overruns{0};
+static_assert(ATOMIC_INT_LOCK_FREE == 2, "Audio counters must be lock-free");
+
+// Process must never allocate (amp_model.h). The host tests check that; this
+// catches it on the board. The callback marks itself, operator new counts
+// what is allocated meanwhile, and the status report prints an error.
+std::atomic<bool> in_audio_callback{false};
+std::atomic<uint32_t> callback_allocations{0};
+
+uint32_t last_report_ms = 0;
+bool led_on = false;
+uint32_t report_count = 0;
+bool board_reported = false;
+bool reported_supply = false;
+bool reported_headphones = false;
+diagnostics::TimingSummary timing{};
+
+#ifdef A2_LITE_PROFILE
+uint32_t profile_blocks = 0;
+uint32_t input_mark = 0;
+uint32_t layer_marks[a2_lite::kLayers] = {};
+uint32_t head_mark = 0;
+
+// Prints average cycles per block for each A2-Lite stage since the last
+// table. cyc/MAC divides a layer's cycles by its dilated-tap multiply-adds
+// (kernel * 9 per frame), so it is comparable across kernel sizes.
+void ReportProfile() {
+    const uint32_t blocks = profile_blocks;
+    profile_blocks = 0;
+    if (blocks == 0)
+        return;
+
+    const auto take = [blocks](volatile uint32_t &counter, uint32_t &mark) {
+        const uint32_t now = counter;
+        const uint32_t delta = now - mark;
+        mark = now;
+        return delta / blocks;
+    };
+
+    const uint32_t input = take(a2_lite::profile::input_cycles, input_mark);
+    uint32_t total = input;
+    daisy::DaisySeed::PrintLine("=== A2-Lite cycles/block over %lu blocks (budget %lu cycles) ===", static_cast<unsigned long>(blocks), static_cast<unsigned long>(daisy::System::GetSysClkFreq() / 1000000 * diagnostics::kBlockBudgetUs));
+    daisy::DaisySeed::PrintLine("  input     %6lu", static_cast<unsigned long>(input));
+
+    for (int i = 0; i < a2_lite::kLayers; ++i) {
+        const uint32_t cycles = take(a2_lite::profile::layer_cycles[i], layer_marks[i]);
+        total += cycles;
+        const uint32_t macs = static_cast<uint32_t>(a2_lite::kKernelSizes[i]) * a2_lite::kWeightsPerTap * NamAudio::kBlockSize;
+        const uint32_t cyc_per_mac_x100 = cycles * 100 / macs;
+        daisy::DaisySeed::PrintLine("  L%02d k%2d d%3d %6lu  %lu.%02lu cyc/MAC", i, a2_lite::kKernelSizes[i], a2_lite::kDilations[i], static_cast<unsigned long>(cycles), static_cast<unsigned long>(cyc_per_mac_x100 / 100), static_cast<unsigned long>(cyc_per_mac_x100 % 100));
+    }
+
+    const uint32_t head = take(a2_lite::profile::head_cycles, head_mark);
+    total += head;
+    daisy::DaisySeed::PrintLine("  head      %6lu", static_cast<unsigned long>(head));
+    daisy::DaisySeed::PrintLine("  total     %6lu", static_cast<unsigned long>(total));
+}
+#endif
+
+// Prints the supply and headphone jack state at startup and when either
+// changes, and the supply every second while +5V is too low to play.
+void ReportBoard(const diagnostics::StatusSnapshot &snapshot) {
+    const bool supply_changed = !board_reported || snapshot.supply_good != reported_supply;
+    const bool headphones_changed = snapshot.headphones_in != reported_headphones;
+
+    board_reported = true;
+    reported_supply = snapshot.supply_good;
+    reported_headphones = snapshot.headphones_in;
+
+    // While +5V is low nothing plays, whatever is plugged in.
+    const auto millivolts = static_cast<unsigned long>(snapshot.supply_volts * 1000.0f + 0.5f);
+    if (!snapshot.supply_good) {
+        daisy::DaisySeed::PrintLine(">>> +5V LOW (%lu mV): headphone and speaker outputs muted", millivolts);
+        return;
+    }
+
+    if (supply_changed)
+        daisy::DaisySeed::PrintLine(">>> +5V good (%lu mV)", millivolts);
+    if (supply_changed || headphones_changed)
+        daisy::DaisySeed::PrintLine(snapshot.headphones_in ? ">>> headphones plugged in (J4): speaker output (J5) muted" : ">>> no headphones plugged in (J4): speaker output (J5) on");
+}
+} // namespace
+
+// Replaces the standard operator new for the whole firmware, adding that
+// count. Like the toolchain's own, it aborts when malloc fails: newlib-nano's
+// libstdc++ is built without exceptions, so it never throws bad_alloc.
+void *operator new(std::size_t size) {
+    if (in_audio_callback.load(std::memory_order_relaxed))
+        callback_allocations.fetch_add(1, std::memory_order_relaxed);
+    void *p = std::malloc(size ? size : 1);
+    if (!p)
+        std::abort();
+    return p;
+}
+void operator delete(void *p) noexcept { std::free(p); }
+void operator delete(void *p, std::size_t) noexcept { std::free(p); }
+
+namespace diagnostics {
+void Init() {
+#ifdef A2_LITE_PROFILE
+    a2_lite::profile::EnableCycleCounter();
+#endif
+    last_report_ms = daisy::System::GetNow();
+}
+
+void EnterAudioCallback() noexcept { in_audio_callback.store(true, std::memory_order_relaxed); }
+
+void LeaveAudioCallback(uint32_t elapsed_us) noexcept {
+    in_audio_callback.store(false, std::memory_order_relaxed);
+
+    uint32_t previous = max_callback_us.load(std::memory_order_relaxed);
+    while (elapsed_us > previous && !max_callback_us.compare_exchange_weak(previous, elapsed_us, std::memory_order_relaxed)) {
+    }
+
+    total_callback_us.fetch_add(elapsed_us, std::memory_order_relaxed);
+    if (elapsed_us >= kBlockBudgetUs)
+        overruns.fetch_add(1, std::memory_order_relaxed);
+    audio_callbacks.fetch_add(1, std::memory_order_relaxed);
+}
+
+bool AudioCallbackRunning() { return audio_callbacks.load(std::memory_order_relaxed) != 0; }
+
+TimingSummary Timing() { return timing; }
+
+void ReportIfDue(daisy::DaisySeed &seed, const StatusSnapshot &snapshot) {
+    const uint32_t now_ms = daisy::System::GetNow();
+    if (now_ms - last_report_ms < 1000)
+        return;
+
+    last_report_ms = now_ms;
+    led_on = !led_on;
+    seed.SetLed(led_on);
+    if (report_count++ % 20 == 0)
+        usb_console::PrintHeader();
+
+    const uint32_t callbacks = audio_callbacks.exchange(0);
+    const uint32_t max_us = max_callback_us.exchange(0);
+    const uint32_t total_us = total_callback_us.exchange(0);
+    const uint32_t overrun_count = overruns.exchange(0);
+
+    const uint32_t avg_us = callbacks ? total_us / callbacks : 0;
+    const uint32_t avg_pct = avg_us * 100 / kBlockBudgetUs;
+    const uint32_t peak_pct = max_us * 100 / kBlockBudgetUs;
+    const int32_t headroom_us = static_cast<int32_t>(kBlockBudgetUs) - static_cast<int32_t>(max_us);
+    const bool active = !snapshot.bypass && snapshot.model_ready;
+    timing.last_avg_us = avg_us;
+    timing.last_max_us = max_us;
+    timing.total_overruns += overrun_count;
+
+    const char *mode = snapshot.bypass ? "bypass" : (snapshot.model_ready ? "active" : "failed");
+    const char *cabinet = !active ? "-" : snapshot.cabinet_enabled ? "on" : "off";
+    daisy::DaisySeed::PrintLine("[%-6s %-18s]  cab %-3s  avg %3lu%% (%4lu us)  peak %3lu%% (%4lu us)  headroom %5ld us  blocks %4lu  overruns %lu", mode, active ? (snapshot.uploaded ? "SD profile" : AmpName(snapshot.selected_amp)) : "-", cabinet, static_cast<unsigned long>(avg_pct), static_cast<unsigned long>(avg_us), static_cast<unsigned long>(peak_pct), static_cast<unsigned long>(max_us), static_cast<long>(headroom_us), static_cast<unsigned long>(callbacks), static_cast<unsigned long>(overrun_count));
+    if (overrun_count)
+        daisy::DaisySeed::PrintLine(">>> OVERRUN: %lu audio blocks took longer than %lu us", static_cast<unsigned long>(overrun_count), static_cast<unsigned long>(kBlockBudgetUs));
+    ReportBoard(snapshot);
+
+    // An allocation in the callback is a bug; hwtest fails a run that shows one.
+    if (const uint32_t allocations = callback_allocations.exchange(0))
+        daisy::DaisySeed::PrintLine("ERROR: %lu allocations in the audio callback", static_cast<unsigned long>(allocations));
+#ifdef A2_LITE_PROFILE
+    profile_blocks += callbacks;
+    if (report_count % 5 == 0)
+        ReportProfile();
+#endif
+}
+} // namespace diagnostics

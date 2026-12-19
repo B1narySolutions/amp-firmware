@@ -36,9 +36,9 @@ class EffectDefaultsTest(unittest.TestCase):
         def numbers(text):
             return [int(n) for n in re.findall(r"\d+", text)]
 
-        # {'O', SLP_FX_DRIVE, 0, {45, 60, 60}, ...} in main.cpp's kKeys.
-        main = (SEED / "src" / "main.cpp").read_text()
-        keys = re.findall(r"\{'(\w)', SLP_FX_(\w+), (\d+), \{([^}]*)\}", main)
+        # {'O', SLP_FX_DRIVE, 0, {45, 60, 60}, ...} in usb_console.cpp's kKeys.
+        console = (SEED / "src" / "usb_console.cpp").read_text()
+        keys = re.findall(r"\{'(\w)', SLP_FX_(\w+), (\d+), \{([^}]*)\}", console)
         self.assertGreaterEqual(len(keys), 8)
         for key, effect, model, knobs in keys:
             # An effect with models has its defaults per model, the others in g_default_knob_values.

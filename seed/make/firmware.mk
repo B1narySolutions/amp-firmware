@@ -1,5 +1,5 @@
 TARGET = passthrough
-CPP_SOURCES = src/main.cpp src/link/touchscreen_link.cpp src/link/link_uart.cpp src/audio/nam_processor.cpp src/audio/nam_audio.cpp src/audio/cab_filter.cpp src/audio/output_controls.cpp src/models/amp_models.cpp src/models/a2_lite.cpp
+CPP_SOURCES = src/main.cpp src/usb_console.cpp src/diagnostics.cpp src/link/touchscreen_link.cpp src/link/link_uart.cpp src/audio/nam_processor.cpp src/audio/nam_audio.cpp src/audio/cab_filter.cpp src/audio/output_controls.cpp src/models/amp_models.cpp src/models/a2_lite.cpp
 C_INCLUDES = -Isrc -Ibuild/generated
 CPP_STANDARD = -std=gnu++20
 # Optimize application and model code for speed; libDaisy builds with -Os.
@@ -26,7 +26,7 @@ include $(SYSTEM_FILES_DIR)/Makefile
 
 # LoadAmpModel catches a failed load so audio still starts in bypass. On the
 # board that never covers running out of heap: newlib-nano's libstdc++ is
-# built without exceptions, so operator new (main.cpp) aborts instead of
+# built without exceptions, so operator new (diagnostics.cpp) aborts instead of
 # throwing bad_alloc. Keep IEEE floating-point behavior until model accuracy
 # and target performance have been measured.
 CPPFLAGS += -fexceptions

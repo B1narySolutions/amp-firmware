@@ -39,7 +39,7 @@ ROOT = Path(__file__).resolve().parent.parent
 ESP_VID = 0x303A                  # ESP32-S3 native USB Serial/JTAG
 SEED_VID, SEED_PID = 0x0483, 0x5740  # STM32 USB CDC (the Seed's console)
 
-# The Seed's 1 Hz status line (seed/src/main.cpp ReportStatus).
+# The Seed's 1 Hz status line (seed/src/diagnostics.cpp ReportIfDue).
 SEED_STATUS = re.compile(r"\[(\w+)\s+(.*?)\s*\]\s+cab\s+(\S+)\s+avg\s+(\d+)%.*?peak\s+(\d+)%.*?overruns\s+(\d+)")
 
 

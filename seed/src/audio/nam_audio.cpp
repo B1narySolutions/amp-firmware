@@ -32,7 +32,7 @@ bool NamAudio::LoadAmpModel(AmpId amp) {
     } catch (...) {
         // Allocation/construction failure must not prevent audio startup. On
         // the board, running out of heap aborts in operator new instead
-        // (main.cpp), so only the host build reaches this for that.
+        // (diagnostics.cpp), so only the host build reaches this for that.
     }
     return ready_;
 }
