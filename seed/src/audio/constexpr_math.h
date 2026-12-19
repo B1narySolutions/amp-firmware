@@ -1,8 +1,7 @@
 #pragma once
 
-// Taylor series, so filter designs run at compile time and the firmware
-// links none of libm's sin, cos, exp or pow (about 13 KB). Twelve terms are exact to double precision only for small
-// arguments, so each caller notes the range it uses.
+// Taylor series, so the firmware links none of libm's sin, cos, exp or pow (about 13 KB). Exact to
+// double precision only for small arguments, so each caller notes the range it uses.
 namespace constexpr_math {
 
 constexpr double Sin(double x) {
@@ -32,4 +31,4 @@ constexpr double Exp(double x) {
     return sum;
 }
 
-} // namespace constexpr_math
+}

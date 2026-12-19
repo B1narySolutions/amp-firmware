@@ -1,6 +1,3 @@
-// Host tests for amp_controls: flat at noon (which bounds the error against the circuit at any
-// setting), every knob moves the sound the right way, the real-time path matches the designed
-// response, and no blow-ups at extreme settings.  Build and run: bash seed-dsp/test.sh
 #include "amp_controls.h"
 
 #include <chrono>
@@ -36,7 +33,6 @@ static double Resp(Voicing v, std::initializer_list<int16_t> k, double hz) {
     return c.PostResponseDb(hz);
 }
 
-// Steady-state gain of the real-time path (pre + post) for a sine, in dB.
 static double MeasuredDb(Voicing v, const int16_t k[kSlots], double hz) {
     AmpControls c;
     c.Configure(v, k);
@@ -49,7 +45,7 @@ static double MeasuredDb(Voicing v, const int16_t k[kSlots], double hz) {
         std::vector<float> in = x;
         c.ProcessPre(x.data(), block);
         c.ProcessPost(x.data(), block);
-        if (start >= n / 2) // settled
+        if (start >= n / 2)
             for (int i = 0; i < block; ++i)
                 in_sq += in[i] * in[i], out_sq += x[i] * x[i];
     }
@@ -57,7 +53,6 @@ static double MeasuredDb(Voicing v, const int16_t k[kSlots], double hz) {
 }
 
 int main() {
-    // 1. Every knob at noon (Bright off) is exactly the capture: flat within 2 dB.
     for (Voicing v : kAll) {
         double worst = 0;
         for (double hz = 50; hz < 15000; hz *= 1.15)
@@ -66,7 +61,6 @@ int main() {
         CHECK(worst < 2.0, "%s not flat at noon: %.2f dB", Name(v), worst);
     }
 
-    // 2. Each knob moves the sound the right way.
     for (Voicing v : kAll) {
         const auto tilt = [&](std::initializer_list<int16_t> k) { return Resp(v, k, 5000) - Resp(v, k, 100); };
         CHECK(tilt({50, 50, 50, 100, 50}) > tilt({50, 50, 50, 0, 50}) + 6, "%s treble doesn't raise highs", Name(v));
@@ -87,7 +81,6 @@ int main() {
         c.Configure(Voicing::Marshall, hi);
         CHECK(std::fabs(d_lo + 20) < 0.01 && std::fabs(c.DriveDb() - 14) < 0.01, "drive range isn't -20 .. +14 dB");
     }
-    // Fender Bright: a treble lift at low volume, none at full volume.
     {
         const int16_t quiet_on[kSlots] = {20, 50, 50, 50, 100}, quiet_off[kSlots] = {20, 50, 50, 50, 0}, loud_on[kSlots] = {100, 50, 50, 50, 100},
                       loud_off[kSlots] = {100, 50, 50, 50, 0};
@@ -97,7 +90,6 @@ int main() {
         CHECK(lift_quiet > 5 && std::fabs(lift_loud) < 0.1, "Fender bright wrong: %.2f / %.2f dB", lift_quiet, lift_loud);
     }
 
-    // 3. The real-time path measures what the design says (catches filter coding mistakes).
     std::mt19937 rng(7);
     std::uniform_int_distribution<int> knob(0, 100);
     double worst_path = 0;
@@ -107,7 +99,7 @@ int main() {
             for (auto &x : k)
                 x = static_cast<int16_t>(knob(rng));
             if (v == Voicing::Fender)
-                k[4] = 0; // bright is a pre filter; checked above
+                k[4] = 0;
             AmpControls c;
             c.Configure(v, k);
             for (double hz : {100.0, 1000.0, 5000.0}) {
@@ -118,10 +110,6 @@ int main() {
     printf("real-time path vs design: within %.3f dB\n", worst_path);
     CHECK(worst_path < 0.3, "real-time path differs from the design by %.3f dB", worst_path);
 
-    // (Accuracy against the circuit: the knobs run the exact stack, and the only approximation is
-    // the fixed correction for the capture's stack, so its error at any setting is test 1's.)
-
-    // 5. Extreme settings and loud noise: finite and bounded.
     {
         std::normal_distribution<float> noise(0.0f, 0.5f);
         bool finite = true;
@@ -146,7 +134,6 @@ int main() {
         CHECK(finite && peak < 1000, "unstable at extreme settings");
     }
 
-    // Cost on this computer (the Seed's chip is far slower; measure there too).
     {
         AmpControls c;
         const int16_t k[kSlots] = {60, 40, 70, 55, 50};

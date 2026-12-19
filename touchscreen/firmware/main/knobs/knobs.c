@@ -19,11 +19,8 @@
 
 static const char *TAG = "knobs";
 
-#define TASK_PERIOD_MS   20           // 50 Hz
+#define TASK_PERIOD_MS   20
 #define TASK_PRIORITY    2            // below the Seed link (5) and LVGL (6)
-
-// ---------------------------------------------------------------------------------------------
-// Boot-time I2C scan of the shared bus. Probing is a few dozen short transactions, once.
 
 static const char *known_device(uint8_t addr) {
     switch (addr) {
@@ -47,9 +44,6 @@ static void scan_bus(i2c_master_bus_handle_t bus) {
     }
     ESP_LOGI(TAG, "I2C scan (GPIO8/9): %d device(s): %s", found, found ? line : "none");
 }
-
-// ---------------------------------------------------------------------------------------------
-// Pot on GPIO6: master volume
 
 #if CONFIG_KNOBS_GPIO6_POT
 #define POT_SAMPLES      8
@@ -85,8 +79,8 @@ static void pot_poll(void) {
     float pct = (sum / (float)POT_SAMPLES - POT_RAW_LO) * 100.0f / (POT_RAW_HI - POT_RAW_LO);
     pct = pct < 0 ? 0 : (pct > 100 ? 100 : pct);
 
-    // Median of the last few readings: a wiper that briefly loses contact reads 0 (the
-    // pull-down), and a median ignores that where an average would follow it.
+    // A wiper that briefly loses contact reads 0 (the pull-down),
+    // and a median ignores that where an average would follow it.
     static float hist[POT_MEDIAN];
     static int filled, at;
     hist[at] = pct;
@@ -116,17 +110,14 @@ static void pot_poll(void) {
     if (moved > threshold || moved < -threshold) {
         taken_over = true;
         s_pot_applied = s_pot_filtered;
-        // Same rule as dragging the on-screen master slider: moving the volume un-mutes.
+        // As on the on-screen master slider, moving the volume un-mutes.
         rig_set_master_volume((int32_t)(s_pot_filtered + 0.5f), RIG_SRC_KNOB);
         rig_set_muted(false, RIG_SRC_KNOB);
     }
 }
 #endif
 
-// ---------------------------------------------------------------------------------------------
-// Adafruit 5880/4991 seesaw encoders, polled over the four-wire STEMMA QT bus.
-// Register definitions follow Adafruit's seesaw driver. The raw direction of
-// product 5880 is inverted so clockwise increases the control.
+// Register definitions follow Adafruit's seesaw driver. Product 5880's raw direction is inverted.
 #if CONFIG_KNOBS_ENCODERS
 #define SS_STATUS_BASE 0x00
 #define SS_STATUS_HW_ID 0x01
@@ -246,8 +237,6 @@ static void encoder_poll(encoder_t *e, unsigned which) {
     }
 }
 #endif
-
-// ---------------------------------------------------------------------------------------------
 
 static void knobs_task(void *arg) {
     (void)arg;

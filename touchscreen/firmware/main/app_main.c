@@ -7,8 +7,7 @@
 #include "nam_store.h"
 
 void app_main(void) {
-    // NVS holds the saved rig and settings (ui_main.c). A layout change from an IDF upgrade or
-    // a full partition just means starting fresh.
+    // An IDF upgrade's layout change or a full partition just means starting fresh.
     esp_err_t err = nvs_flash_init();
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
         nvs_flash_erase();
@@ -24,9 +23,9 @@ void app_main(void) {
         board_lvgl_unlock();
     }
 
-    // After ui_main_init(): rig_state now holds the restored rig, which the first snapshot carries.
+    // After ui_main_init(): the first snapshot carries the rig it restores.
     seed_link_init();
     knobs_init();
-    nam_store_start(); // reads the SD card in the background
+    nam_store_start();
     diag_start_serial_stream();
 }

@@ -22,20 +22,17 @@ static temperature_sensor_handle_t s_tsens;
 static uint32_t s_touches;
 static int16_t s_last_x = -1, s_last_y = -1;
 
-// Latest hardware snapshot, written once a second by the diag task, read by diag_take().
 static portMUX_TYPE s_snap_mux = portMUX_INITIALIZER_UNLOCKED;
 static diag_snapshot_t s_snap;
 
-// UI frame timing, accumulated in the LVGL task and handed to the stream task once a
-// second. All values are measured with esp_timer around LVGL's own display events.
 typedef struct {
-    uint32_t frames;      // refreshes that actually rendered something
-    uint64_t frame_us;    // REFR_START -> REFR_READY, summed over rendered frames
+    uint32_t frames;
+    uint64_t frame_us;    // LV_EVENT_REFR_START to REFR_READY, summed over rendered frames
     uint32_t frame_max_us;
     uint64_t flush_us;    // time inside the adapter's flush_cb (in DOUBLE_DIRECT: mostly the VSYNC wait)
-    uint64_t wait_us;     // time blocked waiting for the previous flush to complete
-    uint64_t inv_px;      // pixels invalidated (before LVGL merges overlapping areas)
-    uint32_t tap_us;      // touch press -> end of the next rendered frame, worst case
+    uint64_t wait_us;
+    uint64_t inv_px;      // before LVGL merges overlapping areas
+    uint32_t tap_us;      // touch press to the end of the next rendered frame, worst case
 } ui_perf_t;
 
 static portMUX_TYPE s_perf_mux = portMUX_INITIALIZER_UNLOCKED;
@@ -142,8 +139,8 @@ void diag_take(diag_snapshot_t *out) {
     out->last_touch_y = s_last_y;
 }
 
-// Per-core CPU load from FreeRTOS idle-task run time. Needs run-time stats clocked by
-// esp_timer (1 us ticks), which sdkconfig.defaults enables; otherwise reports NAN.
+// Needs run-time stats clocked by esp_timer (1 us ticks),
+// which sdkconfig.defaults enables; otherwise reports NAN.
 static void sample_cpu_load(float out[2]) {
 #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS && CONFIG_FREERTOS_RUN_TIME_STATS_USING_ESP_TIMER && !CONFIG_FREERTOS_SMP
     static configRUN_TIME_COUNTER_TYPE prev_idle[2];
@@ -243,8 +240,7 @@ static void check_lvgl(void) {
     ESP_LOGW(TAG, "LVGL task unresponsive for %lus", (unsigned long)s_lvgl_stuck_s);
     if (s_lvgl_stuck_s == 2) {
 #if CONFIG_FREERTOS_USE_TRACE_FACILITY && CONFIG_FREERTOS_USE_STATS_FORMATTING_FUNCTIONS
-        // Only needed when the display has stalled: borrow the buffer from PSRAM rather than
-        // keep 2 KB of internal RAM reserved for it.
+        // In PSRAM, rather than keep 2 KB of internal RAM reserved for a stalled display.
         char *list = heap_caps_malloc(2048, MALLOC_CAP_SPIRAM);
         if (list) {
             vTaskList(list);
@@ -283,7 +279,7 @@ static void stream_task(void *arg) {
         portENTER_CRITICAL(&s_snap_mux);
         s_snap = d;
         portEXIT_CRITICAL(&s_snap_mux);
-        diag_take(&d); // adds the live uptime and touch fields
+        diag_take(&d);
 
         seed_link_stats_t s;
         seed_link_get_stats(&s);
@@ -292,7 +288,7 @@ static void stream_task(void *arg) {
         json_float(cpu0, sizeof(cpu0), "%.1f", d.cpu_load_pct[0]);
         json_float(cpu1, sizeof(cpu1), "%.1f", d.cpu_load_pct[1]);
 
-        // One line, machine-readable. The preview's Test Mode parses lines starting "DIAG ".
+        // The preview's Test Mode parses lines starting "DIAG ".
         printf("DIAG {\"up\":%lu,\"rst\":\"%s\",\"idf\":\"%s\",\"fw\":\"%s\",\"elf\":\"%s\","
                "\"cpu\":[%s,%s],"
                "\"heap\":%lu,\"heap_min\":%lu,\"heap_big\":%lu,\"psram\":%lu,\"psram_total\":%lu,"
@@ -331,7 +327,7 @@ static void stream_task(void *arg) {
 
 void diag_start_serial_stream(void) {
     diag_snapshot_t d = { 0 };
-    sample_hardware(&d); // so Test Mode has real values before the first tick
+    sample_hardware(&d);
     portENTER_CRITICAL(&s_snap_mux);
     s_snap = d;
     portEXIT_CRITICAL(&s_snap_mux);

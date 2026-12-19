@@ -34,7 +34,7 @@ class Error(Exception):
 
 
 def parse_ui():
-    """Return [(FX_ENUM, effect_id, [knob keys])] in FX enum order."""
+    """[(FX_ENUM, effect_id, [knob keys])] in FX enum order."""
     header = EFFECTS_H.read_text(encoding="utf-8")
     enum_body = re.search(r"enum\s*\{([^}]*FX_GATE[^}]*)\}", header)
     if not enum_body:

@@ -6,7 +6,6 @@
 #include "amp_models.h"
 #include <stdio.h>
 
-// fx_index/knob_index packed into one pointer-sized user_data value
 static void *pack(uint8_t fx, uint8_t k) { return (void *)(uintptr_t)((fx << 8) | k); }
 static uint8_t unpack_fx(void *p) { return (uint8_t)(((uintptr_t)p >> 8) & 0xFF); }
 static uint8_t unpack_knob(void *p) { return (uint8_t)((uintptr_t)p & 0xFF); }
@@ -32,7 +31,7 @@ lv_obj_t *ui_knob_create(lv_obj_t *parent, uint8_t fx_index, uint8_t knob_index,
     lv_obj_set_size(arc, diameter, diameter);
     lv_obj_align(arc, LV_ALIGN_TOP_MID, 0, 0);
     lv_arc_set_range(arc, 0, 100);
-    lv_arc_set_bg_angles(arc, 135, 45); // 270 degree sweep, gap at the bottom
+    lv_arc_set_bg_angles(arc, 135, 45);
     lv_arc_set_value(arc, value);
     lv_arc_set_rotation(arc, 0);
     lv_obj_remove_flag(arc, LV_OBJ_FLAG_CLICKABLE); // never draggable; taps fall through to the knob button
@@ -41,7 +40,7 @@ lv_obj_t *ui_knob_create(lv_obj_t *parent, uint8_t fx_index, uint8_t knob_index,
     lv_obj_set_style_arc_color(arc, UI_COLOR_TRACK, LV_PART_MAIN);
     lv_obj_set_style_arc_width(arc, ring, LV_PART_INDICATOR);
     lv_obj_set_style_arc_color(arc, def->color, LV_PART_INDICATOR);
-    lv_obj_remove_style(arc, NULL, LV_PART_KNOB); // no draggable thumb nub
+    lv_obj_remove_style(arc, NULL, LV_PART_KNOB);
 
     lv_obj_t *value_label = lv_label_create(arc);
     char text[16];
@@ -56,8 +55,6 @@ lv_obj_t *ui_knob_create(lv_obj_t *parent, uint8_t fx_index, uint8_t knob_index,
     lv_obj_set_style_text_font(caption, &lv_font_montserrat_14, 0);
     lv_obj_align(caption, LV_ALIGN_BOTTOM_MID, 0, 0);
 
-    // The whole knob object is the tap target, so the hand can land anywhere in
-    // the whole box, not just the ring stroke.
     lv_obj_add_flag(knob, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(knob, knob_event_cb, LV_EVENT_CLICKED, NULL);
 
@@ -74,8 +71,7 @@ void ui_knob_set_value(lv_obj_t *knob, int32_t value) {
     lv_label_set_text(value_label, text);
 }
 
-// ---------------------------------------------------------------------------------------------
-// AMP knobs: the selected amp's real controls. Same table as seed-dsp/amp_controls.cpp SlotLabel.
+// The same table as SlotLabel in seed-dsp/amp_controls.cpp.
 
 static const char *k_amp_labels[4][UI_MAX_KNOBS] = {
     { "VOLUME", "BASS", "MIDDLE", "TREBLE", "BRIGHT" },   // Fender Twin Reverb
@@ -84,7 +80,7 @@ static const char *k_amp_labels[4][UI_MAX_KNOBS] = {
     { "GAIN",   "BASS", "MIDDLE", "TREBLE", "LEVEL" },    // an SD profile: amp unknown
 };
 
-// 0 Fender, 1 Vox, 2 Marshall (by the built-in's AmpId), 3 for an SD profile.
+// Returns an index into k_amp_labels.
 static int amp_voicing(void) {
     const rig_t *r = rig();
     amp_model_t am;

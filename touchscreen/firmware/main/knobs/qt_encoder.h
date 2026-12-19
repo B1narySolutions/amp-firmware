@@ -11,5 +11,5 @@ typedef struct {
     uint32_t changed_ms;
 } qt_encoder_button_t;
 
-/* One event after a stable 20 ms press. Holding/bounce/startup-held do not repeat. */
+/* One event after a stable 20 ms press; holding doesn't repeat it. */
 bool qt_encoder_button_update(qt_encoder_button_t *button, bool pressed, uint32_t now_ms);

@@ -9,7 +9,6 @@ int32_t qt_encoder_detents(const uint8_t bytes[4], bool reverse) {
     value = -value;
     if (reverse)
         value = -value;
-    /* One full control sweep is enough even after a very large accumulated delta. */
     if (value > 100)
         value = 100;
     if (value < -100)

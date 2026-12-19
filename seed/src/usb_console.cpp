@@ -12,10 +12,10 @@ static Handlers handlers{};
 static std::atomic<int32_t> amp_command{-1};
 static std::atomic<bool> cabinet_toggle_requested{false};
 static std::atomic<bool> bootloader_requested{false};
-static std::atomic<bool> stm_dfu_requested{false}; // 'U': reboot into the STM32's DFU
-// '+' and '-' presses waiting, as a signed count of 3 dB steps.
+static std::atomic<bool> stm_dfu_requested{false};
+// A signed count of 3 dB steps.
 static std::atomic<int32_t> volume_steps{0};
-static std::atomic<char> fx_key{0}; // console key for the effects, from the USB interrupt
+static std::atomic<char> fx_key{0};
 static_assert(ATOMIC_INT_LOCK_FREE == 2, "USB command atomics must be lock-free");
 
 // USB interrupt: record a command only. Never allocate or construct a model here.
@@ -39,10 +39,7 @@ static void OnUsbReceive(uint8_t *data, uint32_t *byte_count) {
     }
 }
 
-// Sent by scripts/flash_boot.sh so make upload works without the BOOT and
-// RESET buttons. Resets into the Daisy bootloader, which waits for a new app,
-// or with 'U' into the STM32 ROM DFU bootloader, which can replace the Daisy
-// one; does not return.
+// scripts/flash_boot.sh sends 'B' and 'U', so make upload works without the BOOT and RESET buttons.
 static void EnterBootloaderIfRequested() {
     if (!bootloader_requested.load(std::memory_order_relaxed))
         return;
@@ -56,14 +53,13 @@ static void EnterBootloaderIfRequested() {
     daisy::System::ResetToBootloader(stm_dfu ? daisy::System::BootloaderMode::STM : daisy::System::BootloaderMode::DAISY_INFINITE_TIMEOUT);
 }
 
-// Turns the volume for the '+' and '-' keys, 3 dB a press and never above full.
-// A connected touchscreen sets it again every 5 s.
+// A connected touchscreen sets the volume again every 5 s.
 static void ApplyVolumeKeys() {
     const int32_t steps = volume_steps.exchange(0, std::memory_order_relaxed);
     if (steps == 0)
         return;
 
-    // 10^(3/20), once per press. A muted touchscreen stays muted.
+    // 10^(3/20). A muted touchscreen stays muted.
     float gain = handlers.master_target->load(std::memory_order_relaxed);
     for (int32_t i = 0; i < std::abs(steps); ++i)
         gain = steps > 0 ? gain * 1.412538f : gain / 1.412538f;
@@ -73,8 +69,7 @@ static void ApplyVolumeKeys() {
     daisy::DaisySeed::PrintLine(">>> volume %lu%%", static_cast<unsigned long>(gain * 100.0f + 0.5f));
 }
 
-// Console keys, for bench tests without the touchscreen: each toggles one effect at the
-// touchscreen's default settings for that model (tests/test_shared_lists.py).
+// The settings are the touchscreen's defaults (tests/test_shared_lists.py).
 static void ApplyFxKey() {
     const char key = fx_key.exchange(0, std::memory_order_relaxed);
     if (key == 0)
@@ -128,4 +123,4 @@ void PrintHeader() {
     daisy::DaisySeed::PrintLine("--- effects: G=gate K=compressor O=Tube Screamer M=Big Muff H=chorus D=delay R=hall reverb S=spring reverb");
     daisy::DaisySeed::PrintLine("--- update: B=Daisy bootloader U=STM32 DFU");
 }
-} // namespace usb_console
+}

@@ -155,23 +155,6 @@ SECTIONS
 		PROVIDE(__dtcmram_bss_end__ = _edtcmram_bss);
 	} > DTCMRAM
 
-	/*
-	.sdram_text :
-	{
-		. = ALIGN(4);
-		_ssdram_text = .;
-
-		PROVIDE(__sdram_text_start = _ssdram_text);
-		*(.sdram_text)
-		*(.sdram_text*)
-		. = ALIGN(4);
-		_esdram_text = .;
-
-		PROVIDE(__sdram_text_end = _esdram_text);
-	} > SDRAM AT >FLASH
-	_sisdram_text = LOADADDR(.sdram_text);
-	*/
-
 	.sdram_bss (NOLOAD) :
 	{
 		. = ALIGN(4);

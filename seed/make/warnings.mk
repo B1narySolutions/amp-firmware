@@ -1,5 +1,3 @@
-# Warnings for the project's own C++, as errors, so a build with a new warning
-# fails instead of scrolling past. Never applied to libDaisy or NAM Core.
 WARNINGS = -Wall -Wextra -Werror
 
 # The firmware builds add the float checks, after libDaisy's Makefile has set

@@ -11,7 +11,7 @@ process each 48-sample block at 48 kHz. Run everything from `seed/`.
 
 ## Where things are
 
-Each header says what its module does and which thread may call it.
+Headers say which thread may call what, where it matters.
 
 - `src/main.cpp`: hardware setup, the audio callback, and the main loop that applies every request.
 - `src/usb_console.h`: USB serial bench commands. `src/diagnostics.h`: callback timing, allocation

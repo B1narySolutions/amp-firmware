@@ -1,5 +1,3 @@
-# Compare the fixed-shape engine against upstream NAM on every embedded model.
-# Requires A2_NAMES and A2_HEADER from make/models.mk.
 A2_DIR = $(NAM_DIR)
 A2_FLAGS = -std=c++20 -O1 -g -DNAM_SAMPLE_FLOAT -fsanitize=address,undefined -fno-omit-frame-pointer
 A2_INCLUDES = -I$(A2_DIR) -I$(A2_DIR)/Dependencies/eigen -I$(A2_DIR)/Dependencies/nlohmann -Itests

@@ -7,7 +7,7 @@
 #include "tuner_note.h"
 #include "ui_theme.h"
 
-// Geometry, for the 1024 x 600 panel.
+// For the 1024 x 600 panel.
 #define METER_W        860
 #define METER_H        130
 #define METER_PAD      30    // room for the -50 / +50 labels inside the meter's own area
@@ -26,18 +26,15 @@
 #define NOTE_SCALE     1024
 #endif
 #define REFRESH_MS     30
-#define CLOSE_WARN_CENTS 15.0f  // amber within this, red beyond
+#define CLOSE_WARN_CENTS 15.0f
 
 static lv_obj_t *s_page;
 static lv_obj_t *s_note, *s_octave, *s_status, *s_readout, *s_needle, *s_zone;
 static lv_obj_t *s_level_bar, *s_level_text, *s_mute_sw, *s_mute_knob, *s_mock;
 static lv_timer_t *s_timer;
-static bool s_mute = true;  // "Mute while tuning": on by default, kept while the board runs
+static bool s_mute = true;
 static tuner_smooth_t s_smooth;
 static uint32_t s_seq;
-
-// ---------------------------------------------------------------------------------------------
-// Small helpers (the page builds its own, so it depends on nothing but LVGL and the theme)
 
 static lv_obj_t *label(lv_obj_t *parent, const char *text, const lv_font_t *font, lv_color_t color) {
     lv_obj_t *l = lv_label_create(parent);
@@ -78,9 +75,6 @@ static void set_switch(bool on) {
     lv_obj_align(s_mute_knob, LV_ALIGN_LEFT_MID, on ? 23 : 3, 0);
 }
 
-// ---------------------------------------------------------------------------------------------
-// Events
-
 static void done_cb(lv_event_t *e) {
     (void)e;
     ui_tuner_close();
@@ -92,9 +86,6 @@ static void mute_cb(lv_event_t *e) {
     set_switch(s_mute);
     seed_link_set_tuner(true, s_mute);
 }
-
-// ---------------------------------------------------------------------------------------------
-// Refresh
 
 static void show_note(const tuner_view_t *v, bool connected, bool supported) {
     char text[48];
@@ -120,7 +111,6 @@ static void show_note(const tuner_view_t *v, bool connected, bool supported) {
     }
 
     const float c = v->cents;
-    // A held note (the string has faded) in grey: still there to read, plainly not live.
     const lv_color_t tone = v->held      ? UI_COLOR_OFF
                             : v->in_tune ? UI_COLOR_OK
                             : fabsf(c) <= CLOSE_WARN_CENTS ? UI_COLOR_WARN
@@ -129,7 +119,7 @@ static void show_note(const tuner_view_t *v, bool connected, bool supported) {
     if (strcmp(lv_label_get_text(s_note), v->name) != 0 || strcmp(lv_label_get_text(s_octave), text) != 0) {
         lv_label_set_text(s_note, v->name);
         lv_label_set_text(s_octave, text);
-        // The octave beside the note as drawn: twice its laid-out width ("E" is narrower than "C#").
+        // s_note is drawn at twice its laid-out width.
         lv_obj_update_layout(s_note);
         lv_obj_update_layout(s_octave);
         const int32_t half_drawn = lv_obj_get_width(s_note) * NOTE_SCALE / 256 / 2;
@@ -139,7 +129,7 @@ static void show_note(const tuner_view_t *v, bool connected, bool supported) {
     set_text(s_status, v->in_tune ? "In tune" : c < 0 ? "Tune up" : "Tune down");
     set_color(s_status, tone, 0, true);
 
-    // Cents as a whole number ("+0" never shows: 0 has no sign), and the frequency.
+    // "+0" never shows: 0 has no sign.
     const int whole = (int)lroundf(c);
     if (whole == 0) snprintf(text, sizeof(text), "0 cents     %.1f Hz", (double)v->hz);
     else snprintf(text, sizeof(text), "%+d %s     %.1f Hz", whole, whole == 1 || whole == -1 ? "cent" : "cents", (double)v->hz);
@@ -158,7 +148,7 @@ static void show_level(const seed_link_tuner_t *t) {
         set_text(s_level_text, "-");
         return;
     }
-    // -60 dBFS (the detector's floor) to 0 dBFS across the bar.
+    // -60 dBFS is the detector's floor.
     const float db = t->level_dbfs < -60.0f ? -60.0f : t->level_dbfs > 0.0f ? 0.0f : t->level_dbfs;
     lv_bar_set_value(s_level_bar, (int32_t)lroundf((db + 60.0f) * 100.0f / 60.0f), LV_ANIM_OFF);
     snprintf(text, sizeof(text), "%.0f dB", (double)t->level_dbfs);
@@ -182,9 +172,6 @@ static void refresh(lv_timer_t *timer) {
     set_hidden(s_mock, !(t.connected && t.mock));
 }
 
-// ---------------------------------------------------------------------------------------------
-// Building
-
 static void build_meter(lv_obj_t *page) {
     lv_obj_t *m = lv_obj_create(page);
     lv_obj_remove_style_all(m);
@@ -192,7 +179,6 @@ static void build_meter(lv_obj_t *page) {
     lv_obj_align(m, LV_ALIGN_TOP_MID, 0, 330);
     lv_obj_clear_flag(m, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
 
-    // The in-tune zone, then the track and the ticks over it.
     const int32_t zone_w = (int32_t)lroundf(2.0f * TUNER_IN_TUNE_CENTS * PX_PER_CENT);
     s_zone = rect(m, zone_w, 44, UI_COLOR_OK, 8);
     lv_obj_set_style_bg_opa(s_zone, LV_OPA_30, 0);
@@ -235,7 +221,6 @@ static void build(void) {
     lv_obj_add_flag(s_page, LV_OBJ_FLAG_CLICKABLE); // taps stop here, never reach the page below
     lv_obj_clear_flag(s_page, LV_OBJ_FLAG_SCROLLABLE);
 
-    // Header: title on the left; mute and Done on the right.
     lv_obj_t *bar = rect(s_page, LV_PCT(100), 76, UI_COLOR_PANEL, 0);
     lv_obj_set_style_border_side(bar, LV_BORDER_SIDE_BOTTOM, 0);
     lv_obj_set_style_border_width(bar, 1, 0);
@@ -268,7 +253,6 @@ static void build(void) {
     lv_obj_t *mute_l = label(bar, "Mute while tuning", &lv_font_montserrat_14, UI_COLOR_TEXT);
     lv_obj_align_to(mute_l, s_mute_sw, LV_ALIGN_OUT_LEFT_MID, -14, 0);
 
-    // The note, drawn large (NOTE_SCALE), its octave beside it.
     lv_obj_t *note_box = lv_obj_create(s_page);
     lv_obj_remove_style_all(note_box);
     lv_obj_set_size(note_box, 400, 140);
@@ -290,7 +274,7 @@ static void build(void) {
     s_readout = label(s_page, "", &lv_font_montserrat_16, UI_COLOR_TEXT_DIM);
     lv_obj_align(s_readout, LV_ALIGN_TOP_MID, 0, 486);
 
-    // Footer: the input level, so a silent page can be told from a guitar that isn't reaching the Seed.
+    // Tells a silent page from a guitar that isn't reaching the Seed.
     lv_obj_t *foot = lv_obj_create(s_page);
     lv_obj_remove_style_all(foot);
     lv_obj_set_size(foot, LV_PCT(100), 56);
@@ -311,15 +295,12 @@ static void build(void) {
     lv_obj_align(hint, LV_ALIGN_RIGHT_MID, -36, 0);
 }
 
-// ---------------------------------------------------------------------------------------------
-// Public
-
 void ui_tuner_open(void) {
     if (s_page) return;
     tuner_smooth_reset(&s_smooth);
     seed_link_tuner_t t;
     seed_link_get_tuner(&t);
-    s_seq = t.seq; // a reading left over from an earlier session isn't shown
+    s_seq = t.seq; // don't show a reading left over from an earlier session
     build();
     seed_link_set_tuner(true, s_mute);
     s_timer = lv_timer_create(refresh, REFRESH_MS, NULL);

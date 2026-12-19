@@ -21,8 +21,7 @@ static std::vector<float> ReadReference(const char *path) {
     return reference;
 }
 
-// Mix block sizes of 1, 17, 48, and the maximum so ring buffers wrap at odd
-// offsets.
+// Mixed sizes make the ring buffers wrap at odd offsets.
 static int NextBlockSize(int block, int offset, int max_block_size) {
     static constexpr std::array<int, 5> kPattern = {1, 17, 0, 48, 17};
     const int frames = kPattern[block % kPattern.size()];
@@ -34,9 +33,6 @@ struct ReferenceError {
     double esr = 0;
 };
 
-// Streams the test input through `process` in blocks of up to max_block_size
-// frames. Processing must not allocate, and the output must match the
-// upstream rendering.
 template <typename Process> static ReferenceError ExpectMatchesReference(const std::vector<float> &reference, int max_block_size, Process process) {
     std::vector<float> input(max_block_size), output(max_block_size);
     float maximum = 0;
@@ -73,8 +69,6 @@ static void ExpectWithinHeapBudget(AmpId id) {
     assert(allocated_bytes - before <= kModelHeapBudget);
 }
 
-// Reset must leave the model settled, so silence yields one constant output
-// from the first sample regardless of block size.
 static void ExpectSettledSilence(AmpId id) {
     for (int block : {1, 17, 48}) {
         auto model = CreateAmpModel(id);
@@ -91,8 +85,6 @@ static void ExpectSettledSilence(AmpId id) {
     }
 }
 
-// Input at and far beyond full scale must still give finite output. Covers
-// full-scale square waves, a sine at 10x full scale, and held DC extremes.
 static float LoudInput(int sample) {
     if (sample < 6000)
         return (sample / 100) % 2 ? 1.0f : -1.0f;
@@ -118,7 +110,6 @@ static void ExpectFiniteOnLoudInput(AmpId id) {
 
 int main(int argc, char **argv) {
     assert(argc == kAmpCount + 1);
-    // IDs outside AmpId have no model.
     for (int id : {0, kAmpCount + 1, 99}) {
         assert(!CreateAmpModel(static_cast<AmpId>(id)));
         assert(std::string(AmpName(static_cast<AmpId>(id))) == "invalid");
@@ -132,7 +123,6 @@ int main(int argc, char **argv) {
         ExpectSettledSilence(amp);
         ExpectFiniteOnLoudInput(amp);
 
-        // Ring buffer periods depend on the maximum block size.
         NamProcessor processor;
         for (int max_block_size : {1, 17, 48, 256}) {
             assert(processor.SetModel(CreateAmpModel(amp), 48000, max_block_size));
@@ -141,8 +131,6 @@ int main(int argc, char **argv) {
                 std::cout << AmpName(amp) << ": max error=" << result.maximum << " ESR=" << result.esr << std::endl;
         }
 
-        // Resetting a model that has processed audio, with a different block
-        // size, must discard all of its state.
         auto model = CreateAmpModel(amp);
         model->Reset(48);
         std::array<float, 48> input{}, output{};
@@ -154,8 +142,6 @@ int main(int argc, char **argv) {
         model->Reset(17);
         ExpectMatchesReference(reference, 17, [&](const float *in, float *out, int frames) { model->Process(in, out, frames); });
 
-        // Replacing the processor's model must reset the entire convolution
-        // history.
         assert(processor.SetModel(CreateAmpModel(amp), 48000, 48));
         input.fill(0);
         assert(processor.Process(input.data(), output.data(), 48));

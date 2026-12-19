@@ -2,9 +2,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* UI task: publish a popup focus change and consume events from the UI timer. */
+/* UI task only. */
 void amp_encoder_set_popup(bool open);
 void amp_encoder_process(void);
-/* Hardware worker: enqueue only, never access LVGL. Encoder 0=master, 1=popup. */
+/* Hardware worker: enqueues only, never touches LVGL. Encoder 0 is master, 1 the popup. */
 bool amp_encoder_turn(unsigned encoder, int32_t detents);
 bool amp_encoder_press(unsigned encoder);

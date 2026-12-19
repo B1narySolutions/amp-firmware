@@ -8,7 +8,6 @@
 #include <numbers>
 #include <vector>
 
-// Steady-state gain in dB for a sine, measured after the filter settles.
 static double GainDb(double frequency_hz) {
     CabFilter filter;
     constexpr int kSettle = 24000, kMeasure = 48000;
@@ -24,7 +23,6 @@ static double GainDb(double frequency_hz) {
 }
 
 int main() {
-    // Speaker-like response: rumble and fizz cut hard, the guitar range kept.
     assert(GainDb(30.0) < -12.0);
     assert(GainDb(110.0) > 0.0);
     assert(std::fabs(GainDb(1000.0)) < 2.0);
@@ -32,7 +30,6 @@ int main() {
     assert(GainDb(8000.0) < -12.0);
     assert(GainDb(12000.0) < -30.0);
 
-    // Splitting the stream into odd blocks must give bit-identical output.
     std::vector<float> whole(kTestSamples), split(kTestSamples);
     for (int i = 0; i < kTestSamples; ++i)
         whole[i] = split[i] = TestInput(i);
@@ -48,7 +45,6 @@ int main() {
     for (int i = 0; i < kTestSamples; ++i)
         assert(whole[i] == split[i]);
 
-    // Reset forgets the earlier signal: an impulse then matches a fresh filter's.
     std::vector<float> fresh(4800, 0.0f), reset(4800, 0.0f);
     fresh[0] = reset[0] = 1.0f;
     CabFilter().Process(fresh.data(), fresh.size());
@@ -57,7 +53,6 @@ int main() {
     for (std::size_t i = 0; i < fresh.size(); ++i)
         assert(fresh[i] == reset[i] && std::isfinite(fresh[i]));
 
-    // Stable: the impulse response dies away within 100 ms.
     for (std::size_t i = fresh.size() - 48; i < fresh.size(); ++i)
         assert(std::fabs(fresh[i]) < 1e-6f);
 

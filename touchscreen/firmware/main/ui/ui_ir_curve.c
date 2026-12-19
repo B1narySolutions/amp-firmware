@@ -3,14 +3,14 @@
 #include "ui_theme.h"
 #include <math.h>
 
-#define CURVE_POINTS 81  // same resolution as the preview's irCurve()
+#define CURVE_POINTS 81  // as in the preview's irCurve()
 #define DB_TOP       10.0f
 #define DB_RANGE     46.0f
 
 static lv_obj_t *s_box;
 static lv_obj_t *s_line;
 static lv_point_precise_t s_pts[CURVE_POINTS];
-static int32_t s_w, s_h;           // plot area (content box)
+static int32_t s_w, s_h;
 static float s_zero_y;
 static lv_color_t s_color;
 
@@ -27,7 +27,6 @@ static float y_of(float db) {
     return y < 0 ? 0 : (y > s_h ? s_h : y);
 }
 
-// Area under the curve, grid and 0 dB line - drawn under the lv_line child.
 static void draw_cb(lv_event_t *e) {
     lv_layer_t *layer = lv_event_get_layer(e);
     lv_area_t c;

@@ -10,8 +10,8 @@ namespace {
 
 constexpr double kPi = 3.14159265358979323846;
 
-// Tone-stack components (Yeh & Smith's FMV stack): R1 slope, R2 bass pot, R3 mid pot (or fixed
-// resistor), R4 treble pot, C1 treble cap, C2 bass cap, C3 mid cap.
+// Yeh & Smith's FMV stack: R1 slope, R2 bass pot, R3 mid pot (or fixed resistor), R4 treble pot, C1
+// treble cap, C2 bass cap, C3 mid cap.
 struct Stack {
     double r1, r2, r3, r4, c1, c2, c3;
     bool fixed_mid; // the Vox Top Boost has no middle pot: R3 is a fixed resistor
@@ -55,7 +55,6 @@ void Analog(const Stack &k, double t, double m, double l, double b[4], double a[
            l * C1 * C2 * C3 * R1 * R2 * R4 + C1 * C2 * C3 * R1 * R3 * R4;
 }
 
-// Bilinear transform of a 3rd-order analog filter to digital coefficients (normalised, a[0] = 1).
 void Bilinear3(const double bs[4], const double as[4], double fs, double bz[4], double az[4]) {
     const double c = 2 * fs, c2 = c * c, c3 = c2 * c;
     bz[0] = bs[0] + bs[1] * c + bs[2] * c2 + bs[3] * c3;
@@ -84,7 +83,7 @@ double Response3(const double b[4], const double a[4], double hz, double fs) {
 
 enum class Band { Low, Peak, High };
 
-// RBJ cookbook shelves and peak.
+// RBJ cookbook.
 template <class B> void SetBand(B &q, Band kind, double f0, double q_or_s, double gain_db, double fs) {
     const double A = std::pow(10.0, gain_db / 40.0), w = 2 * kPi * f0 / fs, cw = std::cos(w), sw = std::sin(w);
     const double al = sw / (2 * q_or_s);
@@ -104,7 +103,6 @@ template <class B> void SetBand(B &q, Band kind, double f0, double q_or_s, doubl
     q.b0 = b0 / a0, q.b1 = b1 / a0, q.b2 = b2 / a0, q.a1 = a1 / a0, q.a2 = a2 / a0;
 }
 
-// The correction's five bands: a low shelf, three peaks, a high shelf.
 struct BandSpec {
     Band kind;
     double f0, q;
@@ -117,14 +115,13 @@ double FitHz(int i) { return 40.0 * std::pow(15000.0 / 40.0, i / double(kFitPoin
 
 float GainFromDb(double db) { return static_cast<float>(std::pow(10.0, db / 20.0)); }
 
-// Knob slot to 0..1, and its offset from the capture (noon) as -1..+1.
 double Pos(const int16_t k[kSlots], int slot) { return std::clamp(k[slot], int16_t(0), int16_t(100)) / 100.0; }
 double FromNoon(const int16_t k[kSlots], int slot) { return (Pos(k, slot) - 0.5) * 2.0; }
 
-// Vox Cut: the power amp's top cut, a first-order low-pass whose corner sweeps 20 kHz -> 1 kHz.
+// A first-order low-pass whose corner sweeps 20 kHz -> 1 kHz.
 double CutHz(double c) { return 20000.0 * std::pow(1000.0 / 20000.0, c); }
 
-} // namespace
+}
 
 const char *SlotLabel(Voicing v, int slot) {
     static const char *labels[4][kSlots] = {
@@ -168,8 +165,8 @@ double AmpControls::StackDb(Voicing v, double t, double m, double l, double hz) 
     return Db(Response3(bz, az, hz, fs_));
 }
 
-// Fits the five correction bands to the inverse of the capture's stack (all pots at noon), so the
-// stack at noon times the correction is flat. Least squares in dB, three passes.
+// Fits the bands to the inverse of the capture's stack (all pots
+// at noon), so the stack at noon times the correction is flat.
 void AmpControls::FitCorrection(Voicing v, Biquad corr[5], double &gain) const {
     double ref[kFitPoints], mean = 0;
     for (int i = 0; i < kFitPoints; ++i) {
@@ -179,7 +176,6 @@ void AmpControls::FitCorrection(Voicing v, Biquad corr[5], double &gain) const {
     gain = std::pow(10.0, -mean / 20.0);
     double g[5] = {};
     for (int pass = 0; pass < 3; ++pass) {
-        // Residual against what the bands do now, and each band's response to +1 dB.
         double r[kFitPoints], basis[kFitPoints][5];
         for (int b = 0; b < 5; ++b)
             SetBand(corr[b], kCorrection[b].kind, kCorrection[b].f0, kCorrection[b].q, g[b], fs_);
@@ -223,15 +219,14 @@ void AmpControls::FitCorrection(Voicing v, Biquad corr[5], double &gain) const {
 }
 
 void AmpControls::Build(Voicing v, const int16_t k[kSlots], Coeffs &c) const {
-    // Drive: -20 dB at 0, the capture at 50, +14 dB at 100.
+    // -20 dB at 0, the capture at 50, +14 dB at 100.
     const double d = FromNoon(k, 0);
     c.drive = GainFromDb(d < 0 ? d * 20.0 : d * 14.0);
 
-    // Fender Bright: the bright cap's treble lift, strongest at low volume, gone at full volume.
+    // The bright cap's treble lift: strongest at low volume, gone at full volume.
     const double bright_db = (v == Voicing::Fender && Pos(k, 4) >= 0.5) ? 9.0 * (1.0 - Pos(k, 0)) : 0.0;
     SetBand(c.bright, Band::High, 1200.0, 0.707, bright_db, fs_);
 
-    // The tone stack at these knobs, and the fixed correction for the capture's own stack.
     const Stack &s = StackFor(v);
     double bs[4], as[4];
     Analog(s, Pos(k, 3), s.fixed_mid ? 1.0 : Pos(k, 2), Pos(k, 1), bs, as);
@@ -240,7 +235,6 @@ void AmpControls::Build(Voicing v, const int16_t k[kSlots], Coeffs &c) const {
         c.corr[b] = correction_[b];
     c.ts_gain = correction_gain_;
 
-    // The extra filter and output level of each amp.
     c.extra = Biquad{};
     double level_db = 0;
     switch (v) {
@@ -273,8 +267,7 @@ void AmpControls::Configure(Voicing v, const int16_t knobs[kSlots]) {
     voicing_ = v;
     for (int i = 0; i < kSlots; ++i)
         knobs_[i] = knobs[i];
-    // Fill the spare buffer and swap it into the middle, flagged new (triple buffering: the audio
-    // thread never waits and never sees a half-written set).
+    // Triple buffering: the audio thread never waits and never sees a half-written set.
     Build(v, knobs, buffers_[write_]);
     write_ = middle_.exchange(write_ | kNew, std::memory_order_acq_rel) & 3;
 }
@@ -299,7 +292,7 @@ inline double RunBiquad(double x, double b0, double b1, double b2, double a1, do
     z[1] = b2 * x - a2 * y;
     return y;
 }
-} // namespace
+}
 
 void AmpControls::ProcessPre(float *x, std::size_t n) {
     PickUp();
@@ -318,7 +311,7 @@ void AmpControls::ProcessPost(float *x, std::size_t n) {
     const Coeffs &c = buffers_[read_];
     const float step = (c.level - level_now_) / static_cast<float>(n);
     for (std::size_t i = 0; i < n; ++i) {
-        // Tone stack, 3rd order, transposed direct form II.
+        // Transposed direct form II.
         const double in = x[i];
         double y = c.ts_b[0] * in + ts_z_[0];
         ts_z_[0] = c.ts_b[1] * in - c.ts_a[1] * y + ts_z_[1];
@@ -351,4 +344,4 @@ double AmpControls::DriveDb() const {
     return Db(c.drive);
 }
 
-} // namespace ampctl
+}

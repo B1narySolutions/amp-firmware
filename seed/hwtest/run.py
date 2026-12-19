@@ -28,13 +28,11 @@ def git_describe():
 
 
 def make(target):
-    """Runs a make target from seed/, passing PORT through."""
     print(f"$ make {target}", flush=True)
     subprocess.run(["make", target], cwd=ROOT, check=True)
 
 
 def write_outputs(results, the_suite, out_dir):
-    """Checks, plots, results.json and report.md; safe to call again."""
     checks = report.evaluate(results, HERE / "limits.json")
     results["checks"] = checks
     plots = report.plot(the_suite, out_dir) if the_suite else []
@@ -59,7 +57,6 @@ def main():
     out_dir.mkdir(parents=True, exist_ok=True)
     results = {"meta": {"label": args.label, "notes": args.notes, "started": started.isoformat(timespec="seconds"), "git": git_describe(), "simulated": args.simulate, "port": None}}
 
-    # Stage 1: the test firmware, measuring the analog chain.
     if args.simulate:
         device = dev.SimulatedDevice()
     else:
@@ -77,7 +74,6 @@ def main():
         device.close()
     write_outputs(results, the_suite, out_dir)
 
-    # Stage 2: the main firmware back on the board, checked through its keys.
     if not (args.simulate or args.skip_firmware_check or args.no_flash):
         try:
             make("upload")
@@ -87,7 +83,6 @@ def main():
             results["firmware_error"] = str(error)
             print(f"Main firmware check skipped: {error}", file=sys.stderr)
 
-    # Report, and point a 'latest' link at it.
     checks = write_outputs(results, the_suite, out_dir)
     latest = out_dir.parent / "latest"
     if latest.is_symlink() or not latest.exists():

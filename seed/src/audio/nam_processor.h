@@ -14,18 +14,13 @@ class NamProcessor {
     NamProcessor(const NamProcessor &) = delete;
     NamProcessor &operator=(const NamProcessor &) = delete;
 
-    // Releases the current model so its memory can be reused by the next one.
     void ClearModel();
 
-    // Takes ownership, validates format, then resets and prewarms the model.
-    // Returns false on failure, preserving any previously prepared model.
-    // A model whose rate differs from sample_rate_hz is rejected; no resampling is performed.
+    // On failure, keeps the previously prepared model.
     bool SetModel(std::unique_ptr<AmpModel> model, double sample_rate_hz, std::size_t max_block_size);
 
-    // Input and output must be distinct buffers of at least frame_count samples.
-    // Returns false without writing output if unprepared or arguments invalid.
-    // No wrapper allocations; model runtime behavior must be validated
-    // separately.
+    // Input and output must be distinct buffers. Returns false, without writing output, if
+    // unprepared or given invalid arguments.
     bool Process(const float *input, float *output, std::size_t frame_count) noexcept;
 
   private:

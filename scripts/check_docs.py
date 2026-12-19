@@ -25,7 +25,6 @@ def tracked():
 
 
 def bases(doc):
-    """Where a path written in doc may start from."""
     folder = ROOT / doc.relative_to(ROOT).parts[0]
     return [doc.parent, ROOT] + ([folder] if folder.is_dir() else [])
 
@@ -45,7 +44,6 @@ def problems_in_markdown(doc, text):
         if path and not re.match(r"[a-z]+:", link) and not exists(doc, path):
             yield f"link to {link}"
     for code in re.findall(r"`([^`\n]+)`", text):
-        # Paths: anything with a slash and a file extension or a trailing slash.
         looks_like_path = "/" in code and PATH.match(code) and (code.endswith("/") or re.search(r"\.\w+$", code))
         if looks_like_path and not code.startswith("/") and not ABSENT.search(code) and not ELSEWHERE.match(code) and not exists(doc, code):
             yield f"path {code}"

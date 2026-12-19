@@ -1,4 +1,3 @@
-# Builds and runs the host unit tests (tests/host) with MSVC + AddressSanitizer.
 # Needs Visual Studio 2022 Build Tools (C++ workload) and the ESP-IDF tools' CMake and Ninja.
 #   powershell -ExecutionPolicy Bypass -File tools\run_host_tests.ps1 [-Examples]
 param([switch]$Examples)

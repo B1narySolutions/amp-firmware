@@ -1,11 +1,6 @@
-/*
- * Waveshare ESP32-S3-Touch-LCD-7B bring-up.
- *
- * Pins, RGB timings, the touch reset sequence and the IO-expander register map all come from
- * Waveshare's official ESP-IDF example for this exact board:
- *   https://github.com/waveshareteam/ESP32-S3-Touch-LCD-7B  (examples/ESP-IDF/17_lvgl_v9_demo)
- * The LVGL wiring uses the same esp_lvgl_adapter component that example uses.
- */
+// Pins, RGB timings, the touch reset sequence and the IO-expander register map come from Waveshare's
+// ESP-IDF example for this exact board:
+// https://github.com/waveshareteam/ESP32-S3-Touch-LCD-7B  (examples/ESP-IDF/17_lvgl_v9_demo)
 #include "board_init.h"
 #include "board_pins.h"
 #include "io_expander.h"
@@ -38,7 +33,7 @@ static const char *TAG = "board";
 
 static i2c_master_bus_handle_t s_i2c_bus;
 static esp_lcd_panel_handle_t s_panel;
-static uint8_t s_backlight_pct = 100; // full brightness; the panel reads dim below this
+static uint8_t s_backlight_pct = 100;
 
 static void init_i2c(void) {
     i2c_master_bus_config_t cfg = {
@@ -80,7 +75,7 @@ static esp_lcd_panel_handle_t init_rgb_panel(uint8_t num_fbs) {
         .de_gpio_num = PIN_DE,
         .pclk_gpio_num = PIN_PCLK,
         .disp_gpio_num = -1,
-        .data_gpio_nums = { PINS_LCD_BLUE, PINS_LCD_GREEN, PINS_LCD_RED }, // D0-D15
+        .data_gpio_nums = { PINS_LCD_BLUE, PINS_LCD_GREEN, PINS_LCD_RED },
         .flags.fb_in_psram = 1,
     };
     esp_lcd_panel_handle_t panel = NULL;
@@ -185,7 +180,7 @@ esp_err_t board_restart_rgb(void) { return s_panel ? esp_lcd_rgb_panel_restart(s
 void board_lvgl_unlock(void) { esp_lv_adapter_unlock(); }
 
 void board_set_backlight_pct(uint8_t pct) {
-    if (pct < 10) pct = 10; // never let the user black the screen out completely
+    if (pct < 10) pct = 10;
     s_backlight_pct = pct;
     io_expander_set_backlight(pct);
 }

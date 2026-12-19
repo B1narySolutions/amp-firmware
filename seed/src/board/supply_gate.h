@@ -2,9 +2,8 @@
 
 #include <cstdint>
 
-// Decides whether the outputs may carry audio, from the rev 2 board's
-// 5V_SENSE. On USB alone the Daisy runs while +5V is off, and audio would
-// then reach the unpowered headphone amp's inputs, past their rating. The
+// On USB alone the Daisy runs while +5V is off, and audio would then
+// drive the unpowered headphone amp's inputs past their rating. The
 // thresholds are the board's DESIGN.md, "Firmware requirements".
 class SupplyGate {
   public:
@@ -12,13 +11,10 @@ class SupplyGate {
     static constexpr float kOpenVolts = 2.35f;
     static constexpr float kCloseVolts = 2.2f;
 
-    // Readings in a row above kOpenVolts needed to open: one per 1 ms block,
-    // so the first and last of them are 10 ms apart.
+    // One reading per 1 ms block, so the first and last of them are 10 ms apart.
     static constexpr uint32_t kOpenReadings = 11;
 
-    // Takes the latest 5V_SENSE voltage; call it once per 1 ms audio block.
-    // Returns whether audio may play in this block. Closes on the first low
-    // reading.
+    // Call once per 1 ms audio block.
     bool Update(float sense_volts) noexcept {
         // Written so that a NaN reading counts as low.
         if (!(sense_volts >= kCloseVolts))

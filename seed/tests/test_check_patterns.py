@@ -1,6 +1,3 @@
-"""Tests for scripts/check_patterns.py: each rule fires, prose doesn't, and an
-allow marker needs the right rule and a reason."""
-
 import importlib.util
 import pathlib
 import unittest

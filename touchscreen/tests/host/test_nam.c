@@ -1,6 +1,5 @@
-// Golden test: the firmware's .nam loader must produce exactly the bytes convert_a2.py produces
-// (models/golden/*.a2l, written by tools/golden_pack.py from the amps.json downloads). Skipped
-// with a note when the git-ignored models haven't been downloaded. Also: hand-made rejects.
+// models/golden/*.a2l is written by tools/golden_pack.py. Skipped
+// with a note when the git-ignored models haven't been downloaded.
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -36,7 +35,6 @@ static nam_err_t load_text(const char *text, char *reason) {
     return e;
 }
 
-// Replaces the first occurrence of from with to in a heap copy of text.
 static char *replace(const char *text, const char *from, const char *to) {
     const char *at = strstr(text, from);
     if (!at) return NULL;
@@ -118,12 +116,10 @@ void test_nam(void) {
     CHECK(strstr(reason, "44100") != NULL);
     CHECK_EQ(load_text("{\"architecture\":\"WaveNet\",\"version\":\"0.7.0\",\"sample_rate\":48000.0,\"config\":{}}", reason), NAM_ERR_CONFIG);
     CHECK_EQ(load_text("{\"architecture\":\"SlimmableContainer\",\"config\":{\"submodels\":[]}}", reason), NAM_ERR_CONTAINER);
-    // Deep nesting is refused, not a stack overflow.
     char deep[400];
     memset(deep, '[', 300);
     deep[300] = '\0';
     CHECK_EQ(load_text(deep, reason), NAM_ERR_JSON);
-    // Invalid UTF-8 and control characters in strings.
     CHECK_EQ(load_text("{\"a\":\"\xC3\x28\"}", reason), NAM_ERR_JSON);
     CHECK_EQ(load_text("{\"a\":\"x\ty\"}", reason), NAM_ERR_JSON);
 }

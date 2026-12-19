@@ -7,8 +7,8 @@
 int main(int argc, char **argv) {
     if (argc != 3)
         return 2;
-    // Generic upstream WaveNet, without NAM_ENABLE_A2_FAST, is independent of
-    // our fixed-shape engine and offline weight rearrangement.
+    // Without NAM_ENABLE_A2_FAST, upstream's generic
+    // WaveNet is independent of our fixed-shape engine.
     auto model = nam::get_dsp(std::filesystem::path(argv[1]));
     model->Reset(48000.0, 48);
     std::ofstream file(argv[2], std::ios::binary);

@@ -19,7 +19,7 @@ static const char *s_status = "not mounted yet";
 static esp_err_t try_mount(sdmmc_host_t *host) {
     sdspi_device_config_t slot = SDSPI_DEVICE_CONFIG_DEFAULT();
     slot.host_id = host->slot;
-    slot.gpio_cs = SDSPI_SLOT_NO_CS; // CS is EXIO4 on the IO expander, held low by sd_mount()
+    slot.gpio_cs = SDSPI_SLOT_NO_CS; // CS is on the IO expander, held low by sd_mount()
     const esp_vfs_fat_sdmmc_mount_config_t mount = {
         .format_if_mount_failed = false, // never erase someone's card
         .max_files = 4,
@@ -47,8 +47,8 @@ bool sd_mount(void) {
         return false;
     }
 
-    // Select the card for the whole time it is mounted. If the first attempt fails, give the
-    // card a deselected pause (some cards want CS high before entering SPI mode) and retry once.
+    // Some cards want CS high before entering SPI mode, so
+    // give a failed one a deselected pause and retry once.
     io_expander_write(EXIO_SD_CS, 0);
     err = try_mount(&host);
     if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
@@ -59,7 +59,7 @@ bool sd_mount(void) {
     }
     if (err != ESP_OK) {
         io_expander_write(EXIO_SD_CS, 1);
-        spi_bus_free(host.slot); // no card: give the bus's memory back
+        spi_bus_free(host.slot);
         s_status = err == ESP_FAIL ? "card not FAT32 (format it as FAT32 with an MBR partition table)"
                                    : "no card, or the card doesn't answer";
         ESP_LOGW(TAG, "mount failed (%s): %s", esp_err_to_name(err), s_status);

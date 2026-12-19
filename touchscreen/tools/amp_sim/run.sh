@@ -1,24 +1,16 @@
 #!/bin/bash
-# Builds and runs amp_sim: the Seed's amp code on the Mac, controlled by the real touchscreen.
-#
 #   bash tools/amp_sim/run.sh                       finds the touchscreen's USB TO UART port
 #   bash tools/amp_sim/run.sh /dev/cu.usbmodemXXXX --input guitar.wav --seconds 120
 #   bash tools/amp_sim/run.sh --demo                 before/after clips of every amp knob, measured
 #
-# More options: --input takes a 48 kHz WAV instead of the simulated guitar; --no-speakers only records.
-# Start with the Mac's volume low.
-#
-# Setup: touchscreen SW1 on UART1 and its "USB TO UART" port plugged into the Mac (that's where
-# its link goes on UART1). Rocco's realtime-nam-seed3 is cloned at the commit the Seed build uses
-# (seed3-link-firmware/build.sh) into build/amp-sim/ and never changed. Output: the console, the
-# Mac's speakers, and build/amp-sim/amp_sim_output.wav.
+# --input takes a 48 kHz WAV instead of the simulated guitar; --no-speakers only records.
+# Needs SW1 on UART1. Start with the Mac's volume low.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 work="$root/build/amp-sim"
 seed_commit=$(sed -n 's/^seed_commit=//p' "$root/seed3-link-firmware/build.sh")
 mkdir -p "$work"
 
-# 1. Rocco's code at the pinned commit, and its amp models baked into a header.
 seed="$work/realtime-nam-seed3"
 if [[ ! -d "$seed/.git" ]]; then
     git clone -q https://github.com/B1narySolutions/realtime-nam-seed3.git "$seed"
@@ -34,7 +26,7 @@ done
 if [[ $missing -eq 1 ]]; then
     (cd "$seed" && bash scripts/download_models.sh)
 fi
-# The header is generated per commit (its amps change with models/amps.json).
+# Per commit, because its amps change with models/amps.json.
 gen="$seed/build/generated"
 if [[ ! -f "$gen/embedded_a2_data.h" || "$(cat "$gen/.commit" 2>/dev/null)" != "$seed_commit" ]]; then
     (cd "$seed" && python3 -B scripts/convert_a2.py header build/generated/embedded_a2_data.h)
@@ -42,7 +34,6 @@ if [[ ! -f "$gen/embedded_a2_data.h" || "$(cat "$gen/.commit" 2>/dev/null)" != "
     rm -f "$work/amp_sim"
 fi
 
-# 2. Parameter names for the console, from the generated id header.
 proto="$root/firmware/main/seed_link_proto"
 python3 - "$proto/slp_params.h" "$work/param_names.h" <<'PY'
 import re, sys
@@ -55,7 +46,6 @@ with open(sys.argv[2], 'w') as f:
     f.write('    default: return "?";\n    }\n}\n')
 PY
 
-# 3. Build: Rocco's audio sources as his host tests build them, plus the Seed-side receiver.
 src="$seed/src"
 dsp="$root/seed-dsp"
 if [[ ! -x "$work/amp_sim" || "$root/tools/amp_sim/amp_sim.cpp" -nt "$work/amp_sim" || "$proto/slp_receiver.c" -nt "$work/amp_sim" \
@@ -71,7 +61,7 @@ if [[ ! -x "$work/amp_sim" || "$root/tools/amp_sim/amp_sim.cpp" -nt "$work/amp_s
         -framework AudioToolbox -framework CoreFoundation -o "$work/amp_sim"
 fi
 
-# 4. The touchscreen's USB TO UART port (CH343, USB id 1a86) unless one was given.
+# CH343, USB id 1a86.
 args=("$@")
 demo=0
 for a in "${args[@]}"; do [[ "$a" == --demo ]] && demo=1; done

@@ -66,7 +66,6 @@ def parse_diag(lines):
 
 
 def broken_limits(lines):
-    """One message per limit that any DIAG line breaks."""
     diags = parse_diag(lines)
     if not diags:
         return ["no DIAG lines captured"]

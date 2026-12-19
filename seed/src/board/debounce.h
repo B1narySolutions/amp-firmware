@@ -2,8 +2,6 @@
 
 #include <cstdint>
 
-// Follows a switch input, changing only once the input has held its new state
-// for a number of readings in a row.
 class Debounce {
   public:
     constexpr explicit Debounce(uint32_t readings, bool initial = false) : readings_(readings), state_(initial) {}

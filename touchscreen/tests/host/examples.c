@@ -1,4 +1,4 @@
-// Prints one real encoded frame per message type. wire_examples.txt is this output, committed:
+// wire_examples.txt is this output, committed:
 // tools/test_slp_py.py fails if the bytes on the wire ever change.
 #include <stdio.h>
 #include <string.h>

@@ -54,7 +54,6 @@ def analyse(name, ev):
     print(f"{len(boots)} mock boots, {len(snaps)} snapshots ({len(complete)} complete), "
           f"mock rx frames {exit_ev.get('rx_frames')}, rx errors {exit_ev.get('rx_errors')}, tx {exit_ev.get('tx_frames')}")
 
-    # Every mock boot must be followed by a complete snapshot within 1 s.
     for b in boots:
         nxt = next((s for s in complete if s["t"] >= b["t"]), None)
         delay = (nxt["t"] - b["t"]) if nxt else None
@@ -66,13 +65,12 @@ def analyse(name, ev):
             ok &= good
             print(f"  boot at {b['t']:6.2f}s -> complete snapshot after {delay if delay is None else round(delay, 3)} s  {'ok' if good else 'FAIL'}")
 
-    # Longest stretch without a complete snapshot: periodic snapshots every 5 s plus jitter.
+    # Periodic snapshots every 5 s, plus jitter.
     times = [0.0] + [s["t"] for s in complete] + [end_t]
     worst = max(b - a for a, b in zip(times, times[1:]))
     if name != "faults":
         ok &= worst <= 6.5
     print(f"  longest gap between complete snapshots: {worst:.2f} s" + ("" if name == "faults" else " (limit 6.5 s)"))
-    # A damaged snapshot (a frame lost) must be repaired quickly by the STATUS-driven resend.
     damaged = [s for s in snaps if not s["complete"]]
     repairs = []
     for d in damaged:
@@ -80,7 +78,6 @@ def analyse(name, ev):
         if nxt:
             repairs.append(nxt["t"] - d["t"])
     if damaged:
-        # Acceptance: state is never out of sync for longer than one snapshot period (5 s).
         worst_fix = max(repairs) if repairs else float("inf")
         ok &= worst_fix <= 5.0
         print(f"  {len(damaged)} damaged snapshots, repaired after {min(repairs):.2f} to {worst_fix:.2f} s "

@@ -1,18 +1,8 @@
 // Usage: engine_digest_test <digests.txt> [--update]
 //
-// Checks that the engine's output is bit-identical to the digests saved in
-// tests/engine_digests.txt, for each amp alone and through the whole audio
-// path (trims, cabinet, knobs). a2_test only checks a tolerance against
-// upstream NAM; this catches any change to the bits, such as a reordered sum.
-// The digests are of 48-sample blocks, the firmware's size; the engine must
-// also give the same bits at other sizes, which take its leftover-frame paths.
-// When a change is meant to alter the output, rerun with --update (make
-// update-engine-digests) and say why in the commit.
-//
-// The input uses integer arithmetic only, and the test builds with
-// -ffp-contract=off, so the digests match across compilers and platforms.
-// They describe the host build; the firmware's compiler fuses multiply-adds,
-// so its bits differ.
+// The input uses integer arithmetic only, and the test builds with -ffp-contract=off, so the
+// digests match across compilers and platforms. They describe the host build; the firmware's
+// compiler fuses multiply-adds, so its bits differ.
 #include "audio/nam_audio.h"
 #include "models/amp_models.h"
 #include <algorithm>
@@ -30,8 +20,6 @@
 static constexpr int kSamples = 24000;
 static constexpr int kBlock = static_cast<int>(NamAudio::kBlockSize);
 
-// Silence, an impulse, a step, then noise and a triangle wave at several
-// levels, up to past full scale.
 static float DigestInput(int sample) {
     if (sample < 2400)
         return 0.0f;
@@ -42,7 +30,6 @@ static float DigestInput(int sample) {
     if (sample < 7200)
         return 0.25f;
 
-    // xorshift32 seeded by the sample index, scaled to [-1, 1).
     uint32_t x = static_cast<uint32_t>(sample) * 2654435761u + 1u;
     x ^= x << 13;
     x ^= x >> 17;
@@ -54,7 +41,6 @@ static float DigestInput(int sample) {
     return level * (0.5f * noise + 0.5f * triangle);
 }
 
-// FNV-1a over each sample's bits.
 static uint64_t Digest(const std::vector<float> &samples) {
     uint64_t hash = 14695981039346656037ull;
     for (float sample : samples) {
@@ -79,8 +65,6 @@ static uint64_t EngineDigest(AmpId amp, int block) {
     return Digest(output);
 }
 
-// The whole path with the amp's default cabinet, and a knob move halfway so
-// the glide and tone filter are covered too.
 static uint64_t ChainDigest(AmpId amp) {
     auto audio = std::make_unique<NamAudio>();
     if (!audio->LoadAmpModel(amp))
@@ -109,15 +93,13 @@ int main(int argc, char **argv) {
     }
     const bool update = argc == 3;
 
-    // One line per amp: name, engine digest, whole-path digest.
     std::ostringstream actual;
     for (int id = 1; id <= kAmpCount; ++id) {
         const AmpId amp = static_cast<AmpId>(id);
         const uint64_t engine = EngineDigest(amp, kBlock);
         actual << AmpName(amp) << '\t' << Hex(engine) << '\t' << Hex(ChainDigest(amp)) << '\n';
 
-        // Block size must not change the bits. Sizes 1, 17 and 50 leave one or
-        // two frames over when the engine works in fours; 7 leaves three.
+        // 1, 17 and 50 leave one or two frames over when the engine works in fours; 7 leaves three.
         for (int block : {1, 7, 17, 50}) {
             if (EngineDigest(amp, block) != engine) {
                 std::cerr << AmpName(amp) << ": " << block << "-sample blocks don't give the same bits as " << kBlock << "-sample blocks.\n";
@@ -126,7 +108,6 @@ int main(int argc, char **argv) {
         }
     }
 
-    // Save new digests, or compare with the saved ones.
     if (update) {
         std::ofstream(argv[1]) << actual.str();
         std::cout << "Engine digests saved to " << argv[1] << '\n';

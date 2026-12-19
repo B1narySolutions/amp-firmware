@@ -133,7 +133,6 @@ static void refresh(lv_timer_t *t) {
     seed_link_stats_t s;
     seed_link_get_stats(&s);
     lv_obj_set_style_bg_color(s_seed_dot, s.connected ? (s.peer_mock ? UI_COLOR_WARN : UI_COLOR_OK) : UI_COLOR_MUTE, 0);
-    // The banner explains what isn't real: no link at all, or a mock Seed simulating its values.
     if (s.connected && !s.peer_mock) {
         lv_obj_add_flag(s_seed_banner, LV_OBJ_FLAG_HIDDEN);
     } else {
@@ -149,7 +148,7 @@ static void refresh(lv_timer_t *t) {
 
     set_val(s_seed_vals[0], "%s", s.connected ? (s.peer_mock ? "Connected (MOCK)" : "Connected") : "Not connected");
     set_val(s_seed_vals[11], "%s", seed_link_transport());
-    // Link counters are this ESP32's own measurements, real with or without a Seed.
+    // This ESP32's own measurements, real with or without a Seed.
     set_val(s_seed_vals[1], "%lu / %lu", (unsigned long)s.packets_tx, (unsigned long)s.packets_rx);
     set_val(s_seed_vals[2], "%lu (UART overruns %lu)", (unsigned long)s.link_errors, (unsigned long)s.uart_overruns);
     if (!s.connected) {
@@ -160,7 +159,6 @@ static void refresh(lv_timer_t *t) {
     else set_val(s_seed_vals[3], "press Ping SEED");
     set_val(s_seed_vals[4], "%s", s.dsp_fw_version);
     set_val(s_seed_vals[5], "%lu Hz / %u", (unsigned long)s.sample_rate_hz, s.block_size);
-    // DSP load and model come only from the Seed's STATUS; until one arrives there is nothing to show.
     if (s.status_valid) {
         set_val(s_seed_vals[6], "%.1f %% (peak %.1f %%, %lu overruns)%s", s.dsp_cpu_pct, s.dsp_cpu_peak_pct,
                 (unsigned long)s.dsp_overruns, s.peer_mock ? " MOCK" : "");
@@ -185,8 +183,8 @@ static void touch_pad_cb(lv_event_t *e) {
     if (!indev) return;
     lv_point_t p;
     lv_indev_get_point(indev, &p);
-    // The ring is drawn exactly where the touch controller reports the finger. If it isn't
-    // centred under the fingertip, the GT911 swap_xy/mirror flags in board_init.c are wrong.
+    // If the ring isn't centred under the fingertip, the
+    // GT911 swap_xy/mirror flags in board_init.c are wrong.
     lv_obj_set_pos(s_touch_mark, p.x - lv_obj_get_width(s_touch_mark) / 2,
                    p.y - lv_obj_get_height(s_touch_mark) / 2);
     lv_obj_clear_flag(s_touch_mark, LV_OBJ_FLAG_HIDDEN);
@@ -331,11 +329,10 @@ void ui_test_mode_init(lv_obj_t *screen) {
         lv_obj_set_flex_grow(b, 1);
         lv_obj_set_style_bg_color(b, lv_color_hex(bar_colors[i]), 0);
         lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
-        lv_obj_remove_flag(b, LV_OBJ_FLAG_CLICKABLE); // let taps reach s_bars to close it
+        lv_obj_remove_flag(b, LV_OBJ_FLAG_CLICKABLE); // taps reach s_bars and close it
     }
 
-    // On the top layer so it can follow a drag anywhere on screen; not clickable, so taps
-    // still reach the widgets underneath.
+    // On the top layer so it can follow a drag anywhere on screen.
     s_touch_mark = lv_obj_create(lv_layer_top());
     lv_obj_remove_style_all(s_touch_mark);
     lv_obj_set_size(s_touch_mark, 28, 28);

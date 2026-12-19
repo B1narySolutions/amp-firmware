@@ -1,11 +1,4 @@
 <component xmlns="http://lvgl.io/xml">
-    <!--
-        A single "knob" in the effect panel. It renders as a 270-degree lv_arc (never
-        dragged directly - the sponsor's #1 requirement) and only exists to show the
-        current value and to be tapped. ui_knob.c attaches LV_EVENT_CLICKED, which opens
-        the vertical_slider popup (see vertical_slider.xml) pre-loaded with this knob's
-        id/label/color/value.
-    -->
     <api>
         <prop name="knob_label" type="string" default="GAIN"/>
         <prop name="knob_color" type="color"  default="0xe9c98a"/>

@@ -13,32 +13,28 @@ namespace touchscreen_link {
 static Handlers handlers;
 
 static slp_receiver_t link_rx;
-static slp_rx_config_t link_cfg;   // kept so SendTelemetry can restart the handshake
-static uint32_t link_rx_bytes = 0; // bytes received since boot, to notice bytes arriving while the link is down
+static slp_rx_config_t link_cfg;
+static uint32_t link_rx_bytes = 0;
 
-// SD amp profiles: the receiver writes and CRC-checks an upload into the staging buffer. A
-// selected one is copied out at once, because the next upload may overwrite staging, and waits
-// there for TakeSelectedProfile.
+// The next upload may overwrite staging, so a selected profile
+// is copied out at once and waits for TakeSelectedProfile.
 static uint8_t upload_staging[A2Lite::kWeights * sizeof(float)];
 static float upload_pending[A2Lite::kWeights];
 static bool upload_requested = false;
 static uint32_t upload_requested_hash = 0;
 
-// The meters, raised by the audio callback and reset by SendTelemetry.
+// Raised by the audio callback and reset by SendTelemetry.
 static std::atomic<float> in_peak{0.0f};
 static std::atomic<float> out_peak{0.0f};
 static std::atomic<uint32_t> clip_count{0};
 static_assert(std::atomic<float>::is_always_lock_free, "Audio atomics must be lock-free");
 
-// The tuner (../touchscreen/seed-dsp/tuner): while the touchscreen's tuner page is open, the audio
-// callback feeds the guitar's input to the detector and the main loop sends its reading 20 times
-// a second. It stops if the page goes quiet for SLP_TUNER_TIMEOUT_MS.
-static tuner::Detector tuner_detector; // about 50 KB
+static tuner::Detector tuner_detector;
 static_assert(static_cast<double>(tuner::Detector::kRate) == NamAudio::kSampleRate, "The tuner is designed for another sample rate");
-static std::atomic<bool> tuner_feed{false}; // the audio callback pushes input to the detector
-static std::atomic<bool> tuner_mute{false}; // silence the output while tuning
-static bool tuner_running = false;          // main loop
-static uint32_t tuner_heard_ms = 0;         // the last SET_TUNER, main loop
+static std::atomic<bool> tuner_feed{false};
+static std::atomic<bool> tuner_mute{false};
+static bool tuner_running = false;
+static uint32_t tuner_heard_ms = 0;
 static_assert(SLP_TUNER_TIMEOUT_MS > 2 * SLP_TUNER_REPEAT_MS, "One lost SET_TUNER must not stop the tuner");
 static constexpr uint32_t kTunerPeriodMs = 50;
 // The Seed's real audio rate: libDaisy's PLL3 (16 MHz / 6 * 295 / 16 = 49.167 MHz) through the
@@ -49,31 +45,26 @@ static constexpr float kSeedAudioRate = 16e6f / 6.0f * 295.0f / 16.0f / 1024.0f;
 static uint32_t last_status_ms = 0;
 static uint32_t last_meters_ms = 0;
 static uint32_t last_tuner_ms = 0;
-// Handshake recovery: when the link was last up or quiet, and the byte count then.
 static uint32_t link_ok_ms = 0;
 static uint32_t link_bytes_mark = 0;
 
-// The built-in amps for HELLO, in AmpId order, named by AmpName (filled in Init).
 static slp_builtin_t builtins[kAmpCount];
 
 static void LinkSend(void *, const uint8_t *bytes, size_t len) {
-    // At most ~270 bytes, about 12 ms at 230400 baud; audio keeps running in its interrupt, and
-    // reception keeps filling the ring from the DMA interrupt meanwhile.
+    // At most ~270 bytes, about 12 ms at 230400 baud.
     link_uart::Send(bytes, len);
 }
 
 static uint32_t LinkNow(void *) { return daisy::System::GetNow(); }
 
-// Volume is 0..100. A squared curve is close to an audio taper and needs no libm.
+// A squared curve is close to an audio taper and needs no libm.
 static void OnMaster(void *, uint8_t volume, bool muted) {
     const float v = volume / 100.0f;
     handlers.set_master_gain(muted ? 0.0f : v * v);
 }
 
 static void OnSelectModel(void *, const slp_select_model_t *m, const uint8_t *weights) {
-    // An SD profile the receiver holds (CRC verified): take a copy and switch to it in the main
-    // loop. One it doesn't hold yet keeps the current sound; the touchscreen uploads it, then
-    // selects it again.
+    // The touchscreen uploads a profile the Seed doesn't hold, then selects it again.
     if (m->kind == SLP_MODEL_UPLOADED) {
         if (weights) {
             memcpy(upload_pending, weights, sizeof(upload_pending));
@@ -90,7 +81,6 @@ static void OnSelectModel(void *, const slp_select_model_t *m, const uint8_t *we
 
 static void OnLink(void *, bool up) { daisy::DaisySeed::PrintLine(">>> touchscreen link %s", up ? "up" : "lost"); }
 
-// The tuner page opened, closed, or repeated its state (main loop, from Poll).
 static void OnTuner(void *, bool on, bool mute) {
     tuner_heard_ms = daisy::System::GetNow();
     if (on && !tuner_running) {
@@ -112,14 +102,12 @@ static void StopTunerIfAbandoned() {
     }
 }
 
-// The rig keeps its own copy of the protocol's effect ids.
 static_assert(fx::Rig::kGate == int{SLP_FX_GATE} && fx::Rig::kComp == int{SLP_FX_COMP} && fx::Rig::kDrive == int{SLP_FX_DRIVE} && fx::Rig::kAmp == int{SLP_FX_AMP} && fx::Rig::kChorus == int{SLP_FX_CHORUS} && fx::Rig::kDelay == int{SLP_FX_DELAY} && fx::Rig::kReverb == int{SLP_FX_REVERB});
 
 static_assert(fx::Rig::kChainMax >= SLP_FX_COUNT - 1, "The rig can't hold the longest chain SET_CHAIN carries");
 
-// The effects, their knobs and the chain order, from the touchscreen's full UI. The rig ignores
-// the effects it doesn't run, the cabinet among them: the cabinet EQ keeps each amp's default
-// (NamAudio::LoadAmpModel).
+// The rig ignores the effects it doesn't run, the cabinet among them: the cabinet EQ keeps each
+// amp's default (NamAudio::LoadAmpModel).
 static void OnFx(void *, uint8_t fx, bool on, uint8_t model) { handlers.rig->SetFx(fx, on, model); }
 
 static void OnParam(void *, uint16_t id, int16_t value) { handlers.rig->SetParam(id, value); }
@@ -131,7 +119,7 @@ void Init(const Handlers &link_handlers) {
     tuner_detector.SetSampleRate(kSeedAudioRate);
     link_uart::Init();
 
-    // The receiver: a new boot_id every boot tells the touchscreen to resend everything.
+    // A new boot_id every boot tells the touchscreen to resend everything.
     daisy::Random::Init();
     slp_rx_config_t &cfg = link_cfg;
     cfg.send = LinkSend;
@@ -190,7 +178,6 @@ void FeedTuner(const float *guitar, size_t frame_count) noexcept {
 
 bool TunerMuted() noexcept { return tuner_mute.load(std::memory_order_relaxed); }
 
-// Raise a meter peak if this block's is higher; SendTelemetry resets it.
 static void RaisePeak(std::atomic<float> &peak, float value) {
     float previous = peak.load(std::memory_order_relaxed);
     while (value > previous && !peak.compare_exchange_weak(previous, value, std::memory_order_relaxed)) {
@@ -265,4 +252,4 @@ void SendTelemetry(const Status &status) {
         slp_rx_send_meters(&link_rx, &m);
     }
 }
-} // namespace touchscreen_link
+}

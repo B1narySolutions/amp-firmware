@@ -1,18 +1,5 @@
-"""Figures for the Phase 1 final report, written to build/viz/report/.
-
-Run with make viz-report, which needs what make viz needs: the downloaded
-models, NAM Core and build/viz/render. These are light, print-sized figures
-(6.5 in wide, a vector PDF for LaTeX plus a PNG preview), unlike the dark
-slides of figures.py, whose render, stimulus and analysis helpers they reuse.
-
-The amp figures show the three amps the project specification asks for: the
-Fender '65 Twin Reverb, the Vox AC30 and the Marshall JCM800. They render through the
-firmware's A2-Lite engine with each amp's input and output trims from
-models/amps.json, as NamAudio applies them, so input levels are levels at the
-Seed's ADC. The cabinet EQ is off unless a figure says otherwise. The timing
-and loopback figures plot numbers measured on the Rev 1 board on November 17,
-2026; they are copied here, not measured.
-"""
+"""Run with make viz-report. The timing and loopback figures plot numbers measured on the Rev 1
+board on November 17, 2026; they are copied here, not measured."""
 
 import json
 
@@ -23,8 +10,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.colors import LinearSegmentedColormap
 
-# The slide figures' helpers. Importing it sets its dark theme, which the
-# light theme below replaces.
+# Importing it sets its dark theme, which the light theme below replaces.
 import figures as base
 
 ROOT = base.ROOT
@@ -32,9 +18,6 @@ OUT = ROOT / "build" / "viz" / "report"
 FS = base.FS
 minus = base.minus
 
-# Light print theme: the reference palette's light chart tokens. The three
-# series colors are its categorical slots 1-3, which pass every
-# color-vision check against each other on white.
 SURFACE = "#ffffff"
 TEXT = "#191919"
 TEXT_SECONDARY = "#666666"
@@ -46,12 +29,9 @@ SERIES = ["#257de0", "#f47230", "#00b894"]
 CRITICAL = "#dc3c3d"
 SEQUENTIAL = ["#ffffff", "#cce3fd", "#9dc8f7", "#6aabf1", "#338ced", "#2370cd", "#1757ac", "#0e3d7e"]
 
-# Width of the report's text block; LaTeX includes every figure at this width.
+# Inches: the report's text block.
 WIDTH = 6.5
 
-# Report names for the amps, by amp_id in models/amps.json, and the three the
-# amp figures show, in palette order: the three amp types the project
-# specification requires.
 NAMES = {
     "Fender": "Fender '65 Twin Reverb",
     "Vox": "Vox AC30",
@@ -107,13 +87,10 @@ plt.rcParams.update({
     "legend.columnspacing": 1.8,
 })
 
-# Results that later text quotes, such as the accuracy of every amp, are
-# collected here and written to summary.json.
 SUMMARY = {}
 
 
 def load_amps():
-    """Every amp in AmpId order, with its report name and linear trims."""
     manifest = json.loads((ROOT / "models" / "amps.json").read_text())
     return [{
         "id": index + 1,
@@ -127,21 +104,17 @@ def load_amps():
 
 
 def featured(amps):
-    """The three amps the amp figures show, each with its series color."""
     chosen = [next(amp for amp in amps if amp["key"] == key) for key in FEATURED]
     return [{**amp, "color": color} for amp, color in zip(chosen, SERIES)]
 
 
 def play(amp, signal, cabinet=False):
-    """A signal through the amp as the firmware plays it: input trim, model,
-    output trim, then the cabinet EQ when asked for. Output gain and the clamp
-    are left out, as in figures.py."""
+    """NamAudio's output gain and clamp are left out, as in figures.py."""
     kind = "engine-cab" if cabinet else "engine"
     return base.render(kind, amp["id"], signal * amp["input_gain"]) * amp["output_gain"]
 
 
 def save(figure, name):
-    """A vector PDF for the report and a PNG preview."""
     for suffix, options in ((".pdf", {}), (".png", {"dpi": 200})):
         figure.savefig(OUT / f"{name}{suffix}", **options)
     plt.close(figure)
@@ -149,7 +122,6 @@ def save(figure, name):
 
 
 def legend(figure, handles):
-    """One row of legend handles across the top of the figure."""
     figure.legend(handles=handles, loc="outside upper left", ncol=len(handles))
 
 
@@ -158,7 +130,6 @@ def amp_handles(amps, **line):
 
 
 def dbfs_ticks(axis, which, values):
-    """Ticks with typographic minus signs on the x or y axis."""
     getattr(axis, f"set_{which}ticks")(values, [minus(value) for value in values])
 
 
@@ -169,19 +140,12 @@ def log_frequency_axis(axis, ticks=(100, 1000, 10000), labels=("100", "1k", "10k
 
 
 def hard_strum_marker(axis, label=True):
-    """A vertical line at the level of a hard strum on passive pickups."""
     axis.axvline(HARD_STRUM_DBFS, color=MARKER_LINE, linewidth=0.8, zorder=1)
     if label:
         axis.annotate("Hard strum,\npassive pickups", (HARD_STRUM_DBFS, 1), xycoords=("data", "axes fraction"), xytext=(-4, -2), textcoords="offset points", ha="right", va="top", fontsize=7.5, color=TEXT_SECONDARY)
 
 
-# ------------------------------------------------------------- amp character
-
-
 def breakup_waveforms_figure(amps, levels=(-48, -30, -18, -6), frequency=220):
-    """Small multiples: two cycles of output per amp at four input levels, each
-    trace scaled to its own peak so only the shape compares. At 220 Hz, like
-    the gain curve and harmonics."""
     figure = plt.figure(figsize=(WIDTH, 4.1), layout="constrained")
     legend(figure, [plt.Line2D([], [], color=REFERENCE, label=f"Input ({frequency} Hz sine)")] + amp_handles(amps))
     axes = figure.subplots(len(amps), len(levels), sharex=True, sharey=True)
@@ -190,7 +154,6 @@ def breakup_waveforms_figure(amps, levels=(-48, -30, -18, -6), frequency=220):
 
     for row, amp in enumerate(amps):
         for column, level in enumerate(levels):
-            # The last two cycles of a half second, when the amp has settled.
             stimulus = base.sine(frequency, 10 ** (level / 20), 0.5)
             output = play(amp, stimulus)[-period:]
             output -= output.mean()
@@ -211,8 +174,6 @@ def breakup_waveforms_figure(amps, levels=(-48, -30, -18, -6), frequency=220):
 
 
 def gain_curve_figure(amps):
-    """Output level against input level for a 220 Hz sine. A slope of one is a
-    clean amplifier; the curve flattens where the amp saturates."""
     levels = np.arange(-60, 1, 2)
     figure = plt.figure(figsize=(WIDTH, 3.0), layout="constrained")
     legend(figure, amp_handles(amps, marker="o", markersize=3.5, markeredgecolor=SURFACE, markeredgewidth=0.8))
@@ -221,8 +182,7 @@ def gain_curve_figure(amps):
 
     SUMMARY["gain_curve"] = {}
     for amp in amps:
-        # Sine-equivalent peak of the settled output, so a clean amp at unity
-        # gain would sit on the diagonal.
+        # Sine-equivalent peak, so a clean amp at unity gain would sit on the diagonal.
         out = [base.db(np.sqrt(2) * np.std(play(amp, base.sine(220, 10 ** (level / 20), 0.5))[FS // 4:])) for level in levels]
         axis.plot(levels, out, color=amp["color"], marker="o", markersize=3.5, markeredgecolor=SURFACE, markeredgewidth=0.8, zorder=3)
         SUMMARY["gain_curve"][amp["name"]] = {int(level): round(float(value), 1) for level, value in zip(levels, out)}
@@ -237,12 +197,9 @@ def gain_curve_figure(amps):
 
 
 def harmonics_figure(amps, level=HARD_STRUM_DBFS, count=10, frequency=220):
-    """Grouped bars of harmonics 2..count relative to the fundamental, at the
-    level of a hard strum."""
     orders = np.arange(2, count + 1)
     width = 0.26
 
-    # Measure first: the legend carries each amp's THD.
     relative, handles = [], []
     for amp in amps:
         levels = base.harmonic_levels(play(amp, base.sine(frequency, 10 ** (level / 20), 1.5)), frequency, count)
@@ -254,7 +211,6 @@ def harmonics_figure(amps, level=HARD_STRUM_DBFS, count=10, frequency=220):
     legend(figure, handles)
     axis = figure.subplots()
 
-    # Bars hang from an -80 dB floor, so a taller bar is a stronger harmonic.
     for index, (amp, values) in enumerate(zip(amps, relative)):
         axis.bar(orders + (index - 1) * (width + 0.03), values + 80, bottom=-80, width=width, color=amp["color"])
 
@@ -268,8 +224,6 @@ def harmonics_figure(amps, level=HARD_STRUM_DBFS, count=10, frequency=220):
 
 
 def frequency_response_figure(amps):
-    """Small-signal frequency response, normalized at 1 kHz so the curves
-    compare tone, not loudness."""
     figure = plt.figure(figsize=(WIDTH, 2.8), layout="constrained")
     legend(figure, amp_handles(amps))
     axis = figure.subplots()
@@ -280,7 +234,6 @@ def frequency_response_figure(amps):
         responses.append(response - np.interp(1000, freqs, response))
         axis.semilogx(freqs, responses[-1], color=amp["color"])
 
-    # The axis spans the curves, in whole 10 dB steps.
     low, high = 10 * np.floor(np.min(responses) / 10), 10 * np.ceil(np.max(responses) / 10)
     axis.axhline(0, color=AXIS, linewidth=0.8, zorder=1)
     axis.set_xlim(40, 18000)
@@ -292,7 +245,6 @@ def frequency_response_figure(amps):
 
 
 def spectrogram_db(signal, size=2048, hop=256):
-    """Short-time power spectrum in dB relative to its own loudest cell."""
     window = np.hanning(size)
     frames = np.lib.stride_tricks.sliding_window_view(signal, size)[::hop] * window
     power = np.abs(np.fft.rfft(frames, axis=1)) ** 2
@@ -301,10 +253,6 @@ def spectrogram_db(signal, size=2048, hop=256):
 
 
 def note_decay_figure(amps, frequency=220, start=-6, rate=15, seconds=4.0, top=4000, floor=-70):
-    """One note dying away through each amp, like a string left to ring: a
-    sine whose level falls by rate dB per second. Top: each output's level over
-    time. Below: spectrograms, where the harmonics an amp adds show as lines
-    above the fundamental and fade as the amp cleans up."""
     t = np.arange(int(seconds * FS)) / FS
     note = np.sin(2 * np.pi * frequency * t) * 10 ** ((start - rate * t) / 20)
     attack = int(0.005 * FS)
@@ -315,7 +263,6 @@ def note_decay_figure(amps, frequency=220, start=-6, rate=15, seconds=4.0, top=4
     legend(figure, [plt.Line2D([], [], color=color, label=title) for title, _, color in rows])
     axes = figure.subplots(len(rows) + 1, 1, sharex=True, height_ratios=[1.5] + [1] * len(rows))
 
-    # Level over time: sine-equivalent peak in 50 ms windows.
     window = FS // 20
     level_axis = axes[0]
     for _, signal, color in rows:
@@ -328,8 +275,7 @@ def note_decay_figure(amps, frequency=220, start=-6, rate=15, seconds=4.0, top=4
     dbfs_ticks(level_axis, "y", range(-60, 1, 20))
     level_axis.set_ylabel("Level (dBFS)")
 
-    # Spectrograms, each relative to its own loudest moment. A 2048-sample
-    # window keeps each harmonic's line thick enough to read in print.
+    # A 2048-sample window keeps each harmonic's line thick enough to read in print.
     colormap = LinearSegmentedColormap.from_list("sequential-blue", SEQUENTIAL)
     for axis, (title, signal, _) in zip(axes[1:], rows):
         times, freqs, power = spectrogram_db(signal - signal.mean())
@@ -350,13 +296,8 @@ def note_decay_figure(amps, frequency=220, start=-6, rate=15, seconds=4.0, top=4
     save(figure, "note_decay")
 
 
-# ------------------------------------------------------------------ accuracy
-
-
 def accuracy_figure(all_amps, amps):
-    """Engine against NAM Core: an 8 ms overlay of each output, then the output
-    spectrum over the spectrum of the difference. Accuracy compares the models
-    alone, so no trims are applied. Every amp's numbers go into the summary."""
+    """Accuracy compares the models alone, so no trims are applied."""
     signal, description, zoom_at = base.accuracy_input()
     SUMMARY["accuracy"] = {"input": description, "amps": {}}
     outputs = {}
@@ -378,7 +319,6 @@ def accuracy_figure(all_amps, amps):
         engine, upstream = outputs[amp["key"]]
         error = engine - upstream
 
-        # Waveform overlay: the engine drawn over a wider reference trace.
         top = axes[0, column]
         window = slice(int(zoom_at * FS), int((zoom_at + 0.008) * FS))
         t = np.arange(window.stop - window.start) / FS * 1000
@@ -390,7 +330,6 @@ def accuracy_figure(all_amps, amps):
         top.yaxis.set_major_locator(matplotlib.ticker.MaxNLocator(4))
         top.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda value, _: minus(f"{value:g}")))
 
-        # Spectra of the output and of the difference between the two engines.
         bottom = axes[1, column]
         freqs, signal_db = base.welch_db(engine - engine.mean())
         _, error_db = base.welch_db(error)
@@ -409,12 +348,7 @@ def accuracy_figure(all_amps, amps):
     save(figure, "accuracy")
 
 
-# ------------------------------------------------- hardware results (copied)
-
-
 def horizontal_bars(axis, labels, values, colors, value_format):
-    """Bars that grow from zero, top to bottom in the given order, with each
-    value just past its bar's end."""
     rows = np.arange(len(labels))
     axis.barh(rows, values, height=0.56, color=colors)
     for row, value in zip(rows, values):
@@ -422,7 +356,6 @@ def horizontal_bars(axis, labels, values, colors, value_format):
     axis.set_yticks(rows, labels)
     axis.tick_params(axis="y", labelcolor=TEXT)
 
-    # Top to bottom, with room above the first bar for labels on vertical lines.
     axis.set_ylim(len(labels) - 0.5, -1.0)
     axis.grid(axis="y", visible=False)
     axis.spines["left"].set_visible(True)
@@ -430,7 +363,6 @@ def horizontal_bars(axis, labels, values, colors, value_format):
 
 
 def budget_lines(axis, limit=950, budget=1000):
-    """The test's pass limit and the real-time budget, labelled at the top."""
     for x, text, ha, offset in ((limit, f"Test limit\n{limit} µs", "right", -4), (budget, f"Budget\n{budget:,} µs", "left", 4)):
         axis.axvline(x, color=MARKER_LINE if x == limit else TEXT, linewidth=0.9, zorder=1)
         axis.annotate(text, (x, 1), xycoords=("data", "axes fraction"), xytext=(offset, 0), textcoords="offset points", ha=ha, va="top", fontsize=7.5, color=TEXT_SECONDARY)
@@ -451,8 +383,7 @@ def callback_timing_figure(amps):
 
 
 def engine_speedup_figure():
-    """Average callback time after each measured change, from the ledger in
-    docs/performance.md. The first two are approximate, from commit messages."""
+    """From the ledger in docs/performance.md. The first two are approximate, from commit messages."""
     steps = [
         ("First engine, 400 MHz (over budget)", 1300, True),
         ("Layer-by-layer blocks, 480 MHz", 630, True),
@@ -475,15 +406,13 @@ def engine_speedup_figure():
 
 
 def loopback_levels_figure():
-    """Each unwanted product the loopback test measured (make hwtest on the
-    Rev 1 board, November 17, 2026), as a level relative to a full-scale
-    signal, beside its pass limit. Lower is better on every row.
+    """Measured with make hwtest on the Rev 1 board, November 17, 2026.
 
-    The test reports SNR as full-scale output over the idle noise, so the
-    noise rows plot -SNR. THD+N is relative to a -1 dBFS tone, crosstalk to
-    the driven channel and hum to the converter's full scale: all within
-    about 1 dB of full scale. The CPU-load limit is 3 dB above the idle
-    noise, and the measured increase was 0.0 dB."""
+    The test reports SNR as full-scale output over the idle noise, so the noise rows plot -SNR.
+    THD+N is relative to a -1 dBFS tone, crosstalk to the driven channel and hum to the
+    converter's full scale: all within about 1 dB of full scale. The CPU-load limit is 3 dB above
+    the idle noise, and the measured increase was 0.0 dB.
+    """
     results = [
         ("Distortion + noise, −1 dBFS tone", -77.7, -70),
         ("Crosstalk between outputs", -95.6, -60),
@@ -492,7 +421,7 @@ def loopback_levels_figure():
         ("Noise, A-weighted, CPU 80% busy", -99.7 + 0.0, -99.7 + 3),
         ("Mains hum", -108.4, -100),
     ]
-    # The critical color at 12 % on white, solid so the PDF has no transparency.
+    # 12 % opacity on white, solid so the PDF has no transparency.
     fail_tint = "#fbe7e7"
     connector = "#9dc8f7"
     band = 0.62
@@ -512,7 +441,6 @@ def loopback_levels_figure():
 
     axis.set_yticks(rows, [label for label, _, _ in results])
     axis.tick_params(axis="y", labelcolor=TEXT)
-    # Top to bottom, with room above the first row for the strum label.
     axis.set_ylim(len(results) - 0.5, -1.3)
     axis.grid(axis="y", visible=False)
     axis.spines["bottom"].set_visible(False)
@@ -527,12 +455,7 @@ def loopback_levels_figure():
     save(figure, "loopback_levels")
 
 
-# ------------------------------------------------------------------- cabinet
-
-
 def cabinet_eq_figure():
-    """The cabinet EQ alone: the exact response of its impulse response, with
-    each stage marked where it acts."""
     impulse = np.zeros(FS)
     impulse[0] = 1.0
     freqs = np.fft.rfftfreq(FS, 1 / FS)
@@ -543,8 +466,6 @@ def cabinet_eq_figure():
     axis.axhline(0, color=AXIS, linewidth=0.8)
     axis.semilogx(freqs[1:], response[1:], color=SERIES[0], linewidth=1.6)
 
-    # One marker per stage; the low-pass stages share a corner, so they are
-    # labelled once with their combined slope.
     stages = base.cabinet_stages()
     low_passes = sum(1 for shape, *_ in stages if shape == "LowPass")
     labelled = set()
@@ -571,9 +492,6 @@ def cabinet_eq_figure():
 
 
 def cabinet_effect_figure(amps):
-    """For each featured amp whose capture has no speaker, the average spectrum
-    of a hard-strummed riff with and without the cabinet EQ, and how much
-    energy above the low-pass corner it removes."""
     amps = [amp for amp in amps if not amp["includes_cabinet"]]
     riff = base.guitar_riff(peak=10 ** (HARD_STRUM_DBFS / 20))
     corner = max(frequency for shape, frequency, *_ in base.cabinet_stages() if shape == "LowPass")
@@ -593,7 +511,6 @@ def cabinet_effect_figure(amps):
             freqs, power_db = base.welch_db(output - output.mean())
             spectra.append(10 ** (power_db / 10))
 
-        # Fizz: energy above the low-pass corner, with the cabinet over without.
         amp_only, with_cab = spectra
         above = freqs > corner
         change = 10 * np.log10(np.sum(with_cab[above]) / np.sum(amp_only[above]))

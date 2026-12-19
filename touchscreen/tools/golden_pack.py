@@ -1,18 +1,10 @@
 #!/usr/bin/env python3
-"""Golden reference for the ESP32's .nam packer.
+"""python tools/golden_pack.py
 
-Downloads (once) the models listed in seed/models/amps.json into the
-git-ignored models/download/, checks their SHA-256, then runs the Seed's own
-scripts/convert_a2.py (the authority on validation and packing):
-extract the A2-Lite submodel, validate, round to float32, pack into the engine's layout.
-
-Writes models/golden/<amp>.a2l (packed little-endian float32, 7484 bytes) and <amp>.name (its
-metadata's name), and prints each model's CRC32, which the device logs when it loads the same file. The C packer's host test
-(tests/host/test_nam.c) must produce these exactly.
+Writes models/golden/<amp>.a2l (packed little-endian float32, 7484 bytes) and <amp>.name with the
+Seed's own scripts/convert_a2.py; tests/host/test_nam.c must produce the same bytes.
 
 The weights are T3K-licensed: never commit anything under models/.
-
-    python tools/golden_pack.py
 """
 
 import binascii

@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Tests for capture_log.py's limits on the DIAG line (no board needed)."""
 
 import json
 import re

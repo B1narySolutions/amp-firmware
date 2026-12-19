@@ -1,15 +1,9 @@
 #!/usr/bin/env python3
-"""Freeze the wire format, and cross-check tools/slp.py against the C protocol library.
+"""python tools/test_slp_py.py [--update]
 
-Run by tools/run_host_tests.sh; on Windows, run tools/run_host_tests.ps1 first, which builds
-build/host/slp_examples.
-The C encoder's example frames must match tests/host/wire_examples.txt byte for byte, with one for
-every message type. A deliberate protocol change updates that file (--update) and SLP_VERSION.
-The constants in slp.py must equal the C header's. For every example frame the C encoder printed, the Python decoder must accept it, and Python's
-encoder fed the same header and payload must produce the identical wire bytes. Also runs the
-Python framing through the same COBS vectors and a random round trip.
+On Windows, run tools/run_host_tests.ps1 first, which builds build/host/slp_examples.
 
-    python tools/test_slp_py.py [--update]
+A deliberate protocol change updates tests/host/wire_examples.txt (--update) and SLP_VERSION.
 """
 
 import os
@@ -34,7 +28,6 @@ PY_NAMES = {"SLP_STATUS": "STATUS", "SLP_MAX_BUILTINS": None, "SLP_HEADER_LEN": 
 
 
 def c_constants():
-    """Every plain-number SLP_* constant in the C header, from #defines and enums."""
     text = re.sub(r"//[^\n]*|/\*.*?\*/", "", HEADER.read_text(encoding="utf-8"), flags=re.S)
     found = dict(re.findall(r"#define (SLP_\w+)\s+\(?(-?\w+)\)?\s*$", text, re.M))
     found.update(re.findall(r"\b(SLP_\w+)\s*=\s*(\w+)", text))
@@ -50,7 +43,7 @@ def main():
             fails += 1
             print("FAIL", what)
 
-    # The same constants on both sides. Only the ones Python has: it needs no link timing.
+    # Only the ones Python has: it needs no link timing.
     constants = c_constants()
     compared = 0
     for name, value in constants.items():
@@ -60,7 +53,6 @@ def main():
             check(getattr(slp, py) == value, f"{name} is {value} in C, {getattr(slp, py)} in slp.py")
     check(compared >= 40, f"only {compared} constants compared: has the header's layout changed?")
 
-    # COBS vectors and CRC check values.
     check(slp.cobs_encode(b"\x00") == b"\x01\x01", "cobs 00")
     check(slp.cobs_encode(b"\x11\x22\x00\x33") == b"\x03\x11\x22\x02\x33", "cobs 11 22 00 33")
     check(slp.cobs_encode(bytes(range(1, 255))) == b"\xff" + bytes(range(1, 255)), "cobs 254 run")
@@ -71,7 +63,6 @@ def main():
         data = bytes(rnd.choice([0, rnd.randrange(256)]) for _ in range(rnd.randrange(600)))
         check(slp.cobs_decode(slp.cobs_encode(data)) == data, "cobs round trip")
 
-    # Every C example decodes in Python, unpacks, and re-encodes identically.
     if not EXE.exists():
         print(f"missing {EXE}: run tools/run_host_tests.sh (or .ps1) first")
         return 1
@@ -104,7 +95,6 @@ def main():
     for value in sorted(set(slp.TYPE_NAMES) - seen):
         check(False, f"no example frame for {slp.TYPE_NAMES[value]} in tests/host/examples.c")
 
-    # Python-built messages decode with the Python unpackers.
     hello = slp.pack_hello(slp.ROLE_MOCK_SEED, 99, "mock", 48000, 48, [(1, "Fender Twin65")])
     check(slp.unpack_hello(hello)["builtins"] == [(1, "Fender Twin65")], "hello round trip")
     check(slp.unpack_set_params(slp.pack_set_params([(0x500, 58), (0x101, -1)])) == [(0x500, 58), (0x101, -1)], "params")

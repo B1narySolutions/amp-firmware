@@ -64,7 +64,6 @@ MARKER = re.compile(r"check-patterns: allow ([\w-]+(?:,\s*[\w-]+)*):\s*\S")
 
 
 def strip_comments(lines, comment):
-    """Returns the lines with comments blanked, so patterns in prose don't count."""
     if comment == "#":
         return [re.sub(r"#.*", "", line) for line in lines]
     code, in_block = [], False
@@ -100,7 +99,6 @@ def allowed(lines, index, rule):
 
 
 def licensed_files():
-    """Tracked files anywhere in the repository that hold, or may hold, T3K-licensed model weights."""
     out = subprocess.run(["git", "ls-files", "--full-name", ":/"], cwd=ROOT, capture_output=True, text=True, check=True).stdout
     return [path for path in out.splitlines() if LICENSED.search(path)]
 

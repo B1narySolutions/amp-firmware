@@ -1,4 +1,3 @@
-// COBS and CRC vectors, frame round trips, and pack/unpack of every message.
 #include <stdlib.h>
 #include <string.h>
 #include "seed_link_proto.h"
@@ -15,7 +14,7 @@ static void cobs_vector(const uint8_t *in, size_t n, const uint8_t *want, size_t
 }
 
 static void test_cobs(void) {
-    // Vectors from the COBS paper / Wikipedia.
+    // From the COBS paper / Wikipedia.
     { const uint8_t i[] = { 0x00 }, w[] = { 0x01, 0x01 }; cobs_vector(i, 1, w, 2); }
     { const uint8_t i[] = { 0x00, 0x00 }, w[] = { 0x01, 0x01, 0x01 }; cobs_vector(i, 2, w, 3); }
     { const uint8_t i[] = { 0x00, 0x11, 0x00 }, w[] = { 0x01, 0x02, 0x11, 0x01 }; cobs_vector(i, 3, w, 4); }
@@ -42,10 +41,8 @@ static void test_cobs(void) {
     want[255] = 0x02; want[256] = 0xFF;
     cobs_vector(in, 255, want, 257);
 
-    // Empty input encodes to a single 0x01.
     { const uint8_t w[] = { 0x01 }; cobs_vector(in, 0, w, 1); }
 
-    // Random round trips, 0..600 bytes, encoded output never contains 0x00.
     unsigned seed = 1;
     for (int t = 0; t < 2000; t++) {
         uint8_t src[600], enc[620], dec[600];
@@ -58,12 +55,10 @@ static void test_cobs(void) {
         CHECK(memcmp(src, dec, n) == 0);
     }
 
-    // Output buffer too small is an error, never an overflow.
     uint8_t small[4];
     CHECK_EQ(slp_cobs_encode(in, 10, small, sizeof(small)), 0);
     const uint8_t enc5[] = { 0x05, 0x11, 0x22, 0x33, 0x44 };
     CHECK_EQ(slp_cobs_decode(enc5, 5, small, 3), 0);
-    // A code byte promising more data than there is.
     const uint8_t trunc[] = { 0x05, 0x11 };
     CHECK_EQ(slp_cobs_decode(trunc, 2, small, sizeof(small)), 0);
 }
@@ -72,7 +67,6 @@ static void test_crc(void) {
     const uint8_t check[] = "123456789";
     CHECK_EQ(slp_crc16(check, 9), 0x29B1);        // CRC-16/CCITT-FALSE check value
     CHECK_EQ(slp_crc32(0, check, 9), 0xCBF43926u); // CRC-32 check value
-    // Chained CRC32 equals one-shot.
     CHECK_EQ(slp_crc32(slp_crc32(0, check, 4), check + 4, 5), 0xCBF43926u);
     CHECK_EQ(slp_crc16(check, 0), 0xFFFF);
 }
@@ -81,7 +75,6 @@ static void test_frames(void) {
     uint8_t payload[SLP_MAX_PAYLOAD], wire[SLP_MAX_ENCODED * 3];
     for (int k = 0; k < SLP_MAX_PAYLOAD; k++) payload[k] = (uint8_t)(k * 7);
 
-    // Every payload length round-trips with its header fields.
     slp_decoder_t d;
     slp_decoder_init(&d);
     for (int len = 0; len <= SLP_MAX_PAYLOAD; len++) {
@@ -104,11 +97,9 @@ static void test_frames(void) {
     }
     CHECK_EQ(slp_decoder_errors(&d), 0);
 
-    // Too long a payload, or too small an output buffer, is refused.
     CHECK_EQ(slp_frame_encode(1, 0, 0, payload, SLP_MAX_PAYLOAD + 1, wire, sizeof(wire)), 0);
     CHECK_EQ(slp_frame_encode(1, 0, 0, payload, 100, wire, 50), 0);
 
-    // Garbage before a frame (the ESP32 boot banner) costs at most one dropped frame.
     slp_decoder_init(&d);
     const char banner[] = "ESP-ROM:esp32s3-20210327\r\nBuild:Mar 27 2021\r\nrst:0x1 (POWERON)\r\n";
     slp_frame_t f;
@@ -120,7 +111,6 @@ static void test_frames(void) {
     CHECK_EQ(f.type, SLP_HEARTBEAT);
     CHECK(slp_decoder_errors(&d) <= 1);
 
-    // A flipped bit is caught by the CRC, and the next frame still decodes.
     slp_decoder_init(&d);
     n = slp_frame_encode(SLP_PING, 1, 0, payload, 8, wire, sizeof(wire));
     wire[3] ^= 0x04;
@@ -132,7 +122,6 @@ static void test_frames(void) {
     CHECK_EQ(f.seq, 2);
     CHECK_EQ(slp_decoder_errors(&d), 1);
 
-    // A wrong protocol version is counted and dropped.
     {
         uint8_t raw[SLP_MAX_FRAME] = { 2, SLP_PING, 0, 0, 0, 0 };
         uint16_t crc = slp_crc16(raw, 6);
@@ -148,7 +137,6 @@ static void test_frames(void) {
         CHECK_EQ(d.err_version, 1);
     }
 
-    // An endless run of non-zero bytes overflows once, then the decoder recovers.
     slp_decoder_init(&d);
     for (int k = 0; k < 5000; k++) slp_decoder_push(&d, 0x55, &f);
     slp_decoder_push(&d, 0, &f);
@@ -159,7 +147,6 @@ static void test_frames(void) {
     CHECK_EQ(got, 1);
 }
 
-// Every message: pack, unpack, compare, and reject every wrong length.
 #define ROUND_TRIP(T, msg, cmp_expr)                                                     \
     do {                                                                                  \
         uint8_t buf_[SLP_MAX_PAYLOAD];                                                    \
@@ -187,7 +174,6 @@ static void test_messages(void) {
     ROUND_TRIP(hello, h, a->boot_id == b->boot_id && a->role == b->role && b->builtin_count == 3 &&
                strcmp(b->fw_version, "nam-0.3.1") == 0 && strcmp(b->builtins[2].name, "Marshall JCM800 G5") == 0 &&
                b->sample_rate_hz == 48000 && b->block_size == 48 && b->builtins[1].id == 2);
-    // Names exactly as long as the field come back terminated.
     slp_hello_t full = h;
     memset(full.fw_version, 'v', SLP_FW_LEN);
     full.fw_version[SLP_FW_LEN] = 0;
@@ -281,8 +267,8 @@ static void test_messages(void) {
         slp_model_chunk_t o;
         CHECK(slp_model_chunk_unpack(buf, n, &o));
         CHECK(o.offset == 7296 && o.size == SLP_CHUNK_MAX && memcmp(o.data, data, SLP_CHUNK_MAX) == 0);
-        CHECK(!slp_model_chunk_unpack(buf, 5, &o));                    // no data
-        CHECK(!slp_model_chunk_unpack(buf, 5 + SLP_CHUNK_MAX + 1, &o)); // too much data
+        CHECK(!slp_model_chunk_unpack(buf, 5, &o));
+        CHECK(!slp_model_chunk_unpack(buf, 5 + SLP_CHUNK_MAX + 1, &o));
         mc.size = 0;
         CHECK_EQ(slp_model_chunk_pack(&mc, buf, sizeof(buf)), 0);
     }

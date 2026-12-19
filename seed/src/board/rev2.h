@@ -2,9 +2,8 @@
 
 #include "daisy_seed.h"
 
-// The Daisy pins the rev 2 audio board uses (amp-hardware's
-// legacy/audio-board/rev2), besides audio and power. The comments give the
-// module's pin numbers, as on the schematic.
+// The rev 2 audio board (amp-hardware's legacy/audio-board/rev2).
+// Pin numbers are the module's, as on the schematic.
 namespace rev2 {
 // Pins 14 and 15: USART1 to the display's terminals on J3. R24 pulls RX low
 // while no display drives it, so RX must not have a pull-up.
@@ -23,4 +22,4 @@ constexpr daisy::Pin kSpeakerEnable = daisy::seed::D21;
 
 // The ADC's reference, 3V3_A.
 constexpr float kAdcReferenceVolts = 3.3f;
-} // namespace rev2
+}

@@ -1,17 +1,14 @@
-// The Seed-side receiver (slp_receiver.c) driven by frames from the real encoder: handshake,
-// state hooks, snapshot confirmation, model upload with CRC check, link loss, and noise.
 #include <stdlib.h>
 #include <string.h>
 #include "slp_receiver.h"
 #include "test.h"
 
-// --- a fake Seed: clock, captured output, and hook records ---
 static uint32_t s_now;
 static slp_decoder_t s_out_dec;
 #define RING 32
-static slp_frame_t s_out[RING];                 // the most recent frames the receiver sent
+static slp_frame_t s_out[RING];
 static uint8_t s_out_payload[RING][SLP_MAX_PAYLOAD];
-static int s_out_n;                              // total frames sent
+static int s_out_n;
 static int s_type_count[256];
 static int16_t s_params[0x1000];
 static uint8_t s_volume, s_chain_len, s_fx_seen;
@@ -58,7 +55,6 @@ static const slp_frame_t *last_out(uint8_t type) {
     return &none;
 }
 
-// --- the ESP32 side: encode frames into the receiver ---
 static uint8_t s_esp_seq;
 static uint8_t esp_frame(slp_receiver_t *r, uint8_t type, const uint8_t *p, size_t len, uint8_t flags) {
     uint8_t wire[SLP_MAX_ENCODED];
@@ -102,7 +98,6 @@ void test_receiver(void) {
     slp_rx_init(&r, &cfg);
     uint8_t p[SLP_MAX_PAYLOAD];
 
-    // 1. HELLO every 500 ms until the ESP32 is heard; HEARTBEAT at 1 Hz.
     for (s_now = 0; s_now <= 1600; s_now += 10) slp_rx_poll(&r);
     CHECK_EQ(count_out(SLP_HELLO), 4); // t = 0, 500, 1000, 1500
     CHECK_EQ(count_out(SLP_HEARTBEAT), 2);
@@ -110,7 +105,6 @@ void test_receiver(void) {
     CHECK(slp_hello_unpack(last_out(SLP_HELLO)->payload, last_out(SLP_HELLO)->len, &h));
     CHECK(h.role == SLP_ROLE_SEED && h.builtin_count == 3 && strcmp(h.builtins[2].name, "Marshall JCM800 G5") == 0);
 
-    // 2. The ESP32's HELLO: answered once, link up, no more periodic HELLOs.
     slp_hello_t ui = { .proto_version = 1, .role = SLP_ROLE_UI, .boot_id = 0xE5320001 };
     int hellos = count_out(SLP_HELLO);
     esp_frame(&r, SLP_HELLO, p, slp_hello_pack(&ui, p, sizeof(p)), 0);
@@ -121,7 +115,6 @@ void test_receiver(void) {
     for (; s_now <= 2500; s_now += 10) slp_rx_poll(&r);
     CHECK_EQ(count_out(SLP_HELLO), hellos + 1);
 
-    // 3. A snapshot: every hook fires and STATUS reports it applied.
     slp_snapshot_t sb = { 7, SLP_SNAP_HELLO };
     esp_frame(&r, SLP_SNAPSHOT_BEGIN, p, slp_snapshot_pack(&sb, p, sizeof(p)), 0);
     slp_set_chain_t ch = { 3, { SLP_FX_GATE, SLP_FX_DRIVE, SLP_FX_AMP } };
@@ -145,7 +138,6 @@ void test_receiver(void) {
     CHECK(slp_status_unpack(last_out(SLP_STATUS)->payload, last_out(SLP_STATUS)->len, &got));
     CHECK_EQ(got.applied_snapshot_id, 7);
 
-    // An incomplete snapshot (a frame lost) is not confirmed.
     sb.snapshot_id = 8;
     esp_frame(&r, SLP_SNAPSHOT_BEGIN, p, slp_snapshot_pack(&sb, p, sizeof(p)), 0);
     esp_frame(&r, SLP_SET_MASTER, p, slp_set_master_pack(&ms, p, sizeof(p)), 0);
@@ -155,18 +147,15 @@ void test_receiver(void) {
     CHECK(slp_status_unpack(last_out(SLP_STATUS)->payload, last_out(SLP_STATUS)->len, &got));
     CHECK_EQ(got.applied_snapshot_id, 7);
 
-    // Mute applies at once.
     ms.muted = 1;
     esp_frame(&r, SLP_SET_MASTER, p, slp_set_master_pack(&ms, p, sizeof(p)), 0);
     CHECK(s_muted && s_volume == 63);
 
-    // 4. PING -> PONG with the same payload.
     slp_ping_t pg = { 42, 1234 };
     esp_frame(&r, SLP_PING, p, slp_ping_pack(&pg, p, sizeof(p)), 0);
     slp_ping_t pong;
     CHECK(slp_ping_unpack(last_out(SLP_PONG)->payload, last_out(SLP_PONG)->len, &pong) && pong.token == 42);
 
-    // 5. Model upload: chunks in any order (and one resent), CRC verified, selectable after.
     static uint8_t weights[7484];
     unsigned seed = 77;
     for (size_t i = 0; i < sizeof(weights); i++) weights[i] = (uint8_t)test_rand(&seed);
@@ -175,7 +164,7 @@ void test_receiver(void) {
     uint8_t bseq = esp_frame(&r, SLP_MODEL_BEGIN, p, slp_model_begin_pack(&mb, p, sizeof(p)), SLP_FLAG_ACK_REQ);
     slp_ack_t a;
     CHECK(slp_ack_unpack(last_out(SLP_ACK)->payload, 3, &a) && a.acked_seq == bseq && a.status == SLP_OK);
-    for (int pass = 1; pass >= 0; pass--) { // odd chunks first, then even: order doesn't matter
+    for (int pass = 1; pass >= 0; pass--) {
         for (uint32_t off = (uint32_t)pass * SLP_CHUNK_MAX; off < sizeof(weights); off += 2 * SLP_CHUNK_MAX) {
             uint32_t size = sizeof(weights) - off < SLP_CHUNK_MAX ? (uint32_t)sizeof(weights) - off : SLP_CHUNK_MAX;
             slp_model_chunk_t c = { 1, off, (uint8_t)size, weights + off };
@@ -196,7 +185,6 @@ void test_receiver(void) {
     esp_frame(&r, SLP_SELECT_MODEL, p, slp_select_model_pack(&up, p, sizeof(p)), 0);
     CHECK(s_selected_weights == NULL);
 
-    // A corrupted upload fails its CRC, an out-of-range chunk is refused, oversize is refused.
     mb.transfer_id = 2;
     esp_frame(&r, SLP_MODEL_BEGIN, p, slp_model_begin_pack(&mb, p, sizeof(p)), SLP_FLAG_ACK_REQ);
     for (uint32_t off = 0; off < sizeof(weights); off += SLP_CHUNK_MAX) {
@@ -222,8 +210,8 @@ void test_receiver(void) {
     esp_frame(&r, SLP_MODEL_BEGIN, p, slp_model_begin_pack(&big, p, sizeof(p)), SLP_FLAG_ACK_REQ);
     CHECK(slp_ack_unpack(last_out(SLP_ACK)->payload, 3, &a) && a.status == SLP_ERR_NO_MEMORY);
 
-    // A second model replaces the first, which can be selected again only after another upload:
-    // seed_link.c's seed_holds relies on this.
+    // seed_link.c's seed_holds relies on this: the first
+    // is selectable again only after another upload.
     static uint8_t other[sizeof(weights)];
     for (size_t i = 0; i < sizeof(other); i++) other[i] = (uint8_t)~weights[i];
     CHECK(upload(&r, 5, weights, sizeof(weights)) == crc && selectable(&r, crc));
@@ -232,7 +220,6 @@ void test_receiver(void) {
     upload(&r, 7, weights, sizeof(weights));
     CHECK(selectable(&r, crc) && !selectable(&r, other_crc));
 
-    // 6. Silence for 3 s: link down (state untouched), HELLOs resume; a frame brings it back.
     const uint8_t vol_before = s_volume;
     hellos = count_out(SLP_HELLO);
     const uint32_t t_quiet = s_now;
@@ -243,8 +230,6 @@ void test_receiver(void) {
     esp_frame(&r, SLP_HEARTBEAT, p, slp_heartbeat_pack(&hb, p, sizeof(p)), 0);
     CHECK(s_link);
 
-    // 7. The tuner: SET_TUNER reaches its hook, isn't counted as a snapshot's state frame, and a
-    //    bad one is ignored; TUNER goes out as packed.
     slp_set_tuner_t stn = { 1, 1 };
     esp_frame(&r, SLP_SET_TUNER, p, slp_set_tuner_pack(&stn, p, sizeof(p)), 0);
     CHECK(s_tuner_calls == 1 && s_tuner_on && s_tuner_mute);
@@ -261,7 +246,6 @@ void test_receiver(void) {
     CHECK(slp_tuner_unpack(last_out(SLP_TUNER)->payload, last_out(SLP_TUNER)->len, &tn_out) && tn_out.freq_mhz == 110000 &&
           tn_out.level_cdb == -1800 && tn_out.clarity == 95);
 
-    // 8. Noise never crashes it.
     uint8_t junk[4096];
     for (size_t i = 0; i < sizeof(junk); i++) junk[i] = (uint8_t)(test_rand(&seed) % 8 == 0 ? 0 : test_rand(&seed));
     slp_rx_feed(&r, junk, sizeof(junk));

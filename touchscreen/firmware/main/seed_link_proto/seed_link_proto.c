@@ -1,12 +1,8 @@
-/*
- * seed_link_proto: see seed_link_proto.h. Pure C99, no allocation.
- */
 #include "seed_link_proto.h"
 
 #include <string.h>
 
-// ---------------------------------------------------------------------------------------------
-// Little-endian helpers. Byte-wise so they work on any alignment and either endianness.
+// Byte-wise, so they work on any alignment and either endianness.
 
 static void put_u16(uint8_t *p, uint16_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
 static void put_u32(uint8_t *p, uint32_t v) {
@@ -17,7 +13,7 @@ static uint32_t get_u32(const uint8_t *p) {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
-// Fixed-width text field: copied NUL-padded; on unpack always NUL-terminated.
+// NUL-padded when full width isn't used; on unpack always NUL-terminated.
 static void put_text(uint8_t *p, const char *s, size_t width) {
     size_t n = 0;
     while (n < width && s[n]) n++;
@@ -30,9 +26,6 @@ static void get_text(const uint8_t *p, size_t width, char *out) {
     memcpy(out, p, n);
     out[n] = '\0';
 }
-
-// ---------------------------------------------------------------------------------------------
-// Checksums
 
 uint16_t slp_crc16(const uint8_t *data, size_t len) {
     uint16_t crc = 0xFFFF;
@@ -53,9 +46,6 @@ uint32_t slp_crc32(uint32_t crc, const uint8_t *data, size_t len) {
     return ~crc;
 }
 
-// ---------------------------------------------------------------------------------------------
-// COBS
-
 size_t slp_cobs_encode(const uint8_t *in, size_t len, uint8_t *out, size_t out_cap) {
     if (out_cap < len + len / 254 + 1) return 0;
     size_t code_at = 0, o = 1;
@@ -68,7 +58,7 @@ size_t slp_cobs_encode(const uint8_t *in, size_t len, uint8_t *out, size_t out_c
         } else {
             out[o++] = in[i];
             if (++code == 0xFF) {
-                // Full 254-byte block. Open the next one only if input remains (canonical COBS).
+                // Open the next block only if input remains (canonical COBS).
                 out[code_at] = code;
                 if (i + 1 == len) return o;
                 code_at = o++;
@@ -97,9 +87,6 @@ size_t slp_cobs_decode(const uint8_t *in, size_t len, uint8_t *out, size_t out_c
     }
     return o;
 }
-
-// ---------------------------------------------------------------------------------------------
-// Frames
 
 size_t slp_frame_encode(uint8_t type, uint8_t seq, uint8_t flags, const uint8_t *payload,
                         uint16_t len, uint8_t *out, size_t out_cap) {
@@ -138,7 +125,6 @@ bool slp_decoder_push(slp_decoder_t *d, uint8_t byte, slp_frame_t *out) {
         return false;
     }
 
-    // Delimiter: try to decode what was collected, then start over.
     const size_t n = d->n;
     const bool overflow = d->overflow;
     d->n = 0;
@@ -162,9 +148,6 @@ bool slp_decoder_push(slp_decoder_t *d, uint8_t byte, slp_frame_t *out) {
     d->frames_ok++;
     return true;
 }
-
-// ---------------------------------------------------------------------------------------------
-// Messages
 
 #define HELLO_FIXED 29
 #define BUILTIN_LEN (1 + SLP_NAME_LEN)
@@ -305,7 +288,7 @@ bool slp_set_fx_state_unpack(const uint8_t *p, size_t len, slp_set_fx_state_t *m
     return true;
 }
 
-// Chain entries: movable effects only (CAB excluded), each at most once.
+// Movable effects only (CAB excluded), each at most once.
 static bool valid_chain(const uint8_t *fx, uint8_t len) {
     if (len == 0 || len > SLP_FX_COUNT - 1) return false;
     uint32_t seen = 0;

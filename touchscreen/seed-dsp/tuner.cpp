@@ -37,7 +37,7 @@ float ParabolaShift(float a, float b, float c) {
     const float s = 0.5f * (a - c) / denom;
     return s > -1.0f && s < 1.0f ? s : 0.0f;
 }
-} // namespace
+}
 
 void Detector::Reset() {
     for (int s = 0; s < 2; ++s)
@@ -51,7 +51,6 @@ void Detector::Reset() {
 void Detector::Push(const float *x, std::size_t n) {
     uint32_t w = written_.load(std::memory_order_relaxed);
     for (std::size_t i = 0; i < n; ++i) {
-        // DC and rumble out, then band-limit for pass 1's 24 kHz.
         hp_y_ = kHpA * (hp_y_ + x[i] - hp_x_);
         hp_x_ = x[i];
         ring_[w & (kRing - 1)] = lowpass_[1].Process(lowpass_[0].Process(hp_y_));
@@ -76,7 +75,7 @@ Detector::Result Detector::Estimate() {
     if (end < static_cast<uint32_t>(kNeeded))
         return r;
 
-    // The newest samples. Push() writes ahead of `end` meanwhile, 45 ms away from these.
+    // Push() writes ahead of `end` meanwhile, 45 ms away from these.
     const uint32_t coarse_start = end - 2 * kCoarse;
     for (int i = 0; i < kCoarse; ++i)
         coarse_[i] = ring_[(coarse_start + 2 * static_cast<uint32_t>(i)) & (kRing - 1)];
@@ -91,7 +90,7 @@ Detector::Result Detector::Estimate() {
     if (r.level_db < kMinLevelDb)
         return r;
 
-    // Difference function and its cumulative mean normalisation (YIN steps 2 and 3).
+    // YIN steps 2 and 3.
     diff_[0] = 0;
     cmnd_[0] = 1;
     float running = 0;
@@ -102,7 +101,7 @@ Detector::Result Detector::Estimate() {
         cmnd_[tau] = running > 0 ? d * static_cast<float>(tau) / running : 1.0f;
     }
 
-    // The first dip under the threshold, followed down to its bottom (YIN step 4).
+    // YIN step 4.
     int best = -1;
     for (int tau = kMinLag; tau <= kMaxLag; ++tau) {
         if (cmnd_[tau] < kThreshold) {
@@ -116,9 +115,8 @@ Detector::Result Detector::Estimate() {
         return r;
     r.clarity = 1.0f - cmnd_[best];
     const float coarse_lag = static_cast<float>(best) + ParabolaShift(diff_[best - 1], diff_[best], diff_[best + 1]);
-    float lag = 2.0f * coarse_lag; // in 48 kHz samples; pass 2 refines it, or keeps it if it can't
+    float lag = 2.0f * coarse_lag; // in 48 kHz samples
 
-    // Pass 2 at 48 kHz: the lags around pass 1's.
     constexpr int kLags = 2 * kFineReach + 1;
     const int first = static_cast<int>(lag + 0.5f) - kFineReach;
     float d[kLags];
@@ -128,11 +126,11 @@ Detector::Result Detector::Estimate() {
         if (d[k] < d[lowest])
             lowest = k;
     }
-    // A minimum at the edge means pass 2 found nothing near pass 1: keep pass 1's reading.
+    // A minimum at the edge means pass 2 found nothing near pass 1.
     if (lowest > 0 && lowest < kLags - 1)
         lag = static_cast<float>(first + lowest) + ParabolaShift(d[lowest - 1], d[lowest], d[lowest + 1]);
     r.hz = rate_scale_ * kRate / lag;
     return r;
 }
 
-} // namespace tuner
+}

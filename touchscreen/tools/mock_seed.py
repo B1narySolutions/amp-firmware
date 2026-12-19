@@ -56,27 +56,24 @@ class MockSeed:
         self.t0 = time.monotonic()
         self.reboot()
 
-    # --- lifecycle ------------------------------------------------------------------------
     def reboot(self):
         self.boot_id = self.rnd.getrandbits(32)
         self.boot_t = time.monotonic()
         self.seq = 0
         self.dec = slp.Decoder()
-        self.peer = None             # dict from the ESP32's HELLO
+        self.peer = None
         self.peer_heard = False
         self.last_rx = 0.0
         self.tx_frames = 0
         self.next = dict(hello=0.0, heartbeat=0.0, status=0.0, meters=0.0, tuner=0.0)
-        # The tuner (SET_TUNER / TUNER): on while the touchscreen keeps asking, as on the Seed.
         self.tuner_on, self.tuner_mute, self.tuner_heard, self.tuner_t0 = False, False, 0.0, 0.0
-        # Audio state as the Seed would hold it; a reboot loses everything.
         self.params, self.fx, self.chain = {}, {}, []
         self.master, self.muted = None, None
         self.model = None
         self.snap = None             # (id, reason, frames counted so far) while a snapshot is open
         self.applied_snapshot = 0
         self.snapshots = []          # (time, id, reason, frames, complete)
-        self.param_frames = []       # arrival times of SET_PARAMS, to show coalescing
+        self.param_frames = []
         self.uploads = {}            # hash -> name; like the Seed, holds at most one
         self.transfer = None
         self.clips = 0
@@ -95,7 +92,6 @@ class MockSeed:
     def uptime_ms(self):
         return int((time.monotonic() - self.boot_t) * 1000)
 
-    # --- transmit -------------------------------------------------------------------------
     def send(self, ftype, payload=b"", flags=0):
         if time.monotonic() < self.silent_until:
             return
@@ -121,7 +117,6 @@ class MockSeed:
             time.sleep(self.args.ack_delay_ms / 1000.0)
         self.send(slp.ACK, slp.pack_ack(frame.type, frame.seq, status))
 
-    # --- receive --------------------------------------------------------------------------
     def poll_rx(self):
         data = self.ser.read(self.ser.in_waiting or 1)
         if not data:
@@ -147,7 +142,7 @@ class MockSeed:
             self.peer, self.peer_heard = h, True
             self.log("peer_hello", boot_id=f"{h['boot_id']:08x}", fw=h["fw"], new=new)
             if new:
-                self.send_hello()  # answer each new peer boot once; no HELLO ping-pong
+                self.send_hello()  # once per peer boot; no HELLO ping-pong
         elif t == slp.HEARTBEAT:
             pass
         elif t == slp.PING:
@@ -232,7 +227,6 @@ class MockSeed:
         else:
             self.log("unhandled", type=t)
 
-    # --- periodic -------------------------------------------------------------------------
     def tick(self):
         now = time.monotonic()
         if self.args.reboot_every and now - self.boot_t > self.args.reboot_every:
@@ -241,7 +235,7 @@ class MockSeed:
             self.send_hello()
             self.next["hello"] = now + 0.5
         if self.peer_heard and now - self.last_rx > LINK_TIMEOUT_S:
-            self.peer_heard = False  # link lost: announce again until the ESP32 answers
+            self.peer_heard = False
             self.log("link_lost")
         if now >= self.next["heartbeat"]:
             self.send(slp.HEARTBEAT, slp.pack_heartbeat(self.uptime_ms(), self.dec.frames_ok, self.dec.error_count()))
@@ -253,7 +247,7 @@ class MockSeed:
             self.send(slp.METERS, self.meters_payload(now))
             self.next["meters"] = now + 1 / 30
         if self.tuner_on and now - self.tuner_heard > 2.5:
-            self.tuner_on = self.tuner_mute = False  # the touchscreen stopped asking
+            self.tuner_on = self.tuner_mute = False
             self.log("tuner_timeout")
         if self.tuner_on and now >= self.next["tuner"]:
             self.send(slp.TUNER, self.tuner_payload(now))
@@ -278,11 +272,10 @@ class MockSeed:
             return slp.pack_tuner(0, slp.METER_SILENCE, 0)
         cents = -35.0 * max(0.0, 1.0 - phase / 2.5) + self.rnd.uniform(-0.4, 0.4)
         hz = strings[k] * 2 ** (cents / 1200)
-        level_db = -14 - 6 * phase  # the string decays
+        level_db = -14 - 6 * phase
         return slp.pack_tuner(int(hz * 1000 + 0.5), int(level_db * 100), 96)
 
     def meters_payload(self, now):
-        # SIMULATED signal: a slow swell between -40 and -12 dBFS, output follows master volume.
         in_db = -26 + 14 * math.sin(now * 0.7)
         if self.muted or self.tuner_mute:
             out_cdb = slp.METER_SILENCE
@@ -292,7 +285,6 @@ class MockSeed:
             out_cdb = int(min(out_db, 0) * 100)
         return slp.pack_meters(int(in_db * 100), out_cdb, self.clips)
 
-    # --- display --------------------------------------------------------------------------
     def table(self):
         now = time.monotonic()
         rate = sum(1 for t in self.param_frames if now - t < 1.0)
@@ -361,7 +353,7 @@ def main():
     ap.add_argument("--reboot-every", type=float, default=0.0, help="simulate a Seed reboot every N seconds")
     args = ap.parse_args()
 
-    import serial  # pyserial
+    import serial
 
     ser = serial.Serial()
     ser.port, ser.baudrate, ser.timeout = args.port, args.baud, 0.002

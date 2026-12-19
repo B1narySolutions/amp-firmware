@@ -1,12 +1,13 @@
-# Checks for the whole repository. Each firmware builds from its own folder: make help in seed/, and
-# idf.py in touchscreen/firmware/.
 .DEFAULT_GOAL := help
-.PHONY: check check-docs check-seed check-touchscreen build-touchscreen help
+.PHONY: check check-docs check-comments check-seed check-touchscreen build-touchscreen help
 
-check: check-docs check-touchscreen build-touchscreen check-seed ## Run everything CI runs.
+check: check-docs check-comments check-touchscreen build-touchscreen check-seed ## Run everything CI runs.
 
 check-docs: ## Fail if a document or comment names a file or make target that doesn't exist.
 	python3 -B scripts/check_docs.py
+
+check-comments: ## Fail on the kinds of comment that CLAUDE.md bans.
+	python3 -B scripts/check_comments.py
 
 check-seed: ## Build and test the Seed firmware (make check in seed/).
 	$(MAKE) -C seed check

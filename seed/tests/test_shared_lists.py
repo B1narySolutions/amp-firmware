@@ -1,6 +1,3 @@
-"""What the two firmwares each write down must match: the built-in amps, in order
-because an amp is identified by its position, and the effects' default knobs."""
-
 import json
 import pathlib
 import re
@@ -21,7 +18,6 @@ class AmpListTest(unittest.TestCase):
         self.assertEqual(re.findall(r'^\s*\{\s*"([^"]+)"', table.group(1), re.M), self.names)
 
     def test_amps_fit_the_link(self):
-        # The Seed sends its amps' names in HELLO, which has fixed-size fields.
         header = (MAIN / "seed_link_proto" / "seed_link_proto.h").read_text()
         limits = dict(re.findall(r"#define (SLP_NAME_LEN|SLP_MAX_BUILTINS)\s+(\d+)", header))
         self.assertLessEqual(len(self.names), int(limits["SLP_MAX_BUILTINS"]))
@@ -41,7 +37,6 @@ class EffectDefaultsTest(unittest.TestCase):
         keys = re.findall(r"\{'(\w)', SLP_FX_(\w+), (\d+), \{([^}]*)\}", console)
         self.assertGreaterEqual(len(keys), 8)
         for key, effect, model, knobs in keys:
-            # An effect with models has its defaults per model, the others in g_default_knob_values.
             models = re.search(rf"ui_model_def_t m_{effect.lower()}\[\] = \{{\n(.*?)\n\}};", source, re.S)
             if models:
                 defaults = re.findall(r"\{([\d, ]+)\} \}", models.group(1))[int(model)]

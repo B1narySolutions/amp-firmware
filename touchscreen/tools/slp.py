@@ -1,9 +1,5 @@
-"""Seed link protocol v1 in Python: framing, CRCs and every message.
-
-Mirrors firmware/main/seed_link_proto/seed_link_proto.c (the C version is the reference; the
-cross-check in tools/test_slp_py.py compares the constants with the C header, decodes the C
-encoder's output and re-encodes it byte for byte). Used by tools/mock_seed.py.
-"""
+"""Seed link protocol v1 in Python. seed_link_proto.c is the reference; tools/test_slp_py.py checks
+this against it."""
 
 import struct
 import zlib
@@ -107,8 +103,6 @@ class Frame:
 
 
 class Decoder:
-    """Byte-at-a-time stream decoder with the same error counters as the C one."""
-
     def __init__(self):
         self.buf = bytearray()
         self.overflow = False
@@ -119,7 +113,6 @@ class Decoder:
         return sum(self.errors.values())
 
     def feed(self, data: bytes):
-        """Yields every complete valid Frame in data."""
         for b in data:
             if b != 0:
                 if len(self.buf) < 6 + MAX_PAYLOAD + 2 + 3:
@@ -161,7 +154,7 @@ def _untext(b: bytes) -> str:
     return b.split(b"\x00", 1)[0].decode("utf-8", errors="replace")
 
 
-# --- messages: pack_* returns the payload, unpack_* returns a dict (raises ValueError) ---
+# pack_* returns the payload; unpack_* returns a dict, or raises ValueError.
 
 def pack_hello(role, boot_id, fw, sample_rate=0, block=0, builtins=()):
     p = struct.pack("<BBI", VERSION, role, boot_id) + _text(fw, FW_LEN) + struct.pack("<IHB", sample_rate, block, len(builtins))

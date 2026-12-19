@@ -57,16 +57,6 @@ static std::atomic<bool> processing_paused{false};
 static constexpr float kAuxGain = 7.943282f;
 static uint32_t ticks_per_us = 1;
 
-/**
- * @brief Ramps to the master gain across the block (no clicks; mute reaches
- *        silence within one block) and records peaks for the meters.
- *
- * At gain 1 the samples are unchanged.
- *
- * @param in          Dry input block for the IN meter.
- * @param out         Audio block to scale in place and measure for the OUT meter.
- * @param frame_count Number of samples in the block.
- */
 static void ApplyMasterAndMeasure(const float *in, float *out, size_t frame_count) {
     static float master_gain = 1.0f;
     const float target = touchscreen_link::TunerMuted() ? 0.0f : master_target.load(std::memory_order_relaxed);
@@ -83,18 +73,9 @@ static void ApplyMasterAndMeasure(const float *in, float *out, size_t frame_coun
     touchscreen_link::RecordPeaks(in_max, out_max);
 }
 
-/**
- * @brief Runs the guitar through pre-effects, the amp model, and post-effects,
- *        mixing AUX in last so backing tracks bypass the amp and effects.
- *
- * @param guitar  Input guitar block.
- * @param aux     Input AUX block.
- * @param mix     Output buffer for the processed mix.
- * @param scratch Scratch buffer used by the amp model.
- * @param n       Number of frames to process.
- */
+// AUX is mixed in last, so backing tracks bypass the amp and effects.
 static void ProcessChain(const float *guitar, const float *aux, float *mix, float *scratch, size_t n) {
-    // The amp reads a copy, so the input stays as it came for the IN meter.
+    // The IN meter needs the input as it came.
     float pre[NamAudio::kBlockSize];
     std::copy(guitar, guitar + n, pre);
     rig.ProcessPre(pre, n);
@@ -104,18 +85,9 @@ static void ProcessChain(const float *guitar, const float *aux, float *mix, floa
         mix[i] += aux[i] * kAuxGain;
 }
 
-/**
- * @brief Real-time audio callback: feeds the watchdog, updates board safety
- *        gates, runs the signal chain, and applies output fades.
- *
- * @param input_channels  Input 0 is guitar; input 1 is AUX.
- * @param output_channels Output 0 is headphones; output 1 is speaker send.
- * @param frame_count     Number of frames in the block.
- */
 void AudioCallback(daisy::AudioHandle::InputBuffer input_channels, daisy::AudioHandle::OutputBuffer output_channels, size_t frame_count) {
-    // Measure in raw timer ticks: GetUs() wraps every ~17.9 s (2^32 ticks at
-    // 240 MHz), so subtracting two GetUs() values across the wrap yields
-    // garbage. Tick subtraction is exact modulo 2^32.
+    // GetUs() wraps every ~17.9 s (2^32 ticks at 240 MHz), so subtracting two GetUs() values across
+    // the wrap yields garbage. Tick subtraction is exact modulo 2^32.
     const uint32_t start_tick = daisy::System::GetTick();
     diagnostics::EnterAudioCallback();
 
@@ -148,13 +120,8 @@ void AudioCallback(daisy::AudioHandle::InputBuffer input_channels, daisy::AudioH
     diagnostics::LeaveAudioCallback(elapsed_ticks / ticks_per_us);
 }
 
-/**
- * @brief Fades out and waits until the audio callback skips the model and effects.
- *
- * Audio itself keeps running, because stopping it would let the watchdog reset
- * the board during the change. Without a running callback the wait times out
- * after 200 ms, and there is nothing to race with.
- */
+// Audio itself keeps running, because stopping it would let the watchdog reset the board. Without a
+// running callback the wait times out after 200 ms, and there is nothing to race with.
 static void PauseProcessing() {
     pause_requested.store(true, std::memory_order_release);
     const uint32_t start_ms = daisy::System::GetNow();
@@ -168,7 +135,6 @@ struct AppState {
     AmpId selected_amp = AmpId::Fender;
     uint32_t current_command = 1;
     bool model_ready = false;
-    // An SD profile uploaded by the touchscreen is running (its CRC32), rather than a built-in.
     bool uploaded = false;
     uint32_t uploaded_hash = 0;
 };
@@ -176,17 +142,15 @@ struct AppState {
 extern "C" uint32_t _ssram1_bss[];
 extern "C" uint32_t _esram1_bss[];
 
-/**
- * @brief Zeroes libDaisy's uninitialized DMA audio buffers so startup and
- *        watchdog resets begin from silence rather than stale RAM.
- */
+// Startup doesn't clear libDaisy's DMA audio buffers, and the codec plays them until the first
+// callbacks fill them: noise at power-up, or the last sound again after a watchdog reset.
 static void ClearDmaBuffers() {
     for (volatile uint32_t *word = _ssram1_bss; word < _esram1_bss; ++word)
         *word = 0;
 }
 
 static void InitHardware() {
-    seed.Init(true); // 480 MHz boost; the model needs the headroom.
+    seed.Init(true); // 480 MHz boost
     ticks_per_us = daisy::System::GetTickFreq() / 1000000;
     ClearDmaBuffers();
 
@@ -206,7 +170,7 @@ static void InitHardware() {
     seed.adc.Init(&supply, 1, daisy::AdcHandle::OVS_4);
     seed.adc.Start();
 
-    seed.StartLog(false);
+    seed.StartLog(false); // true would block startup until a USB host opens the port
 }
 
 static void ApplyPendingAmpCommand(AppState &state) {
@@ -261,10 +225,6 @@ static void ApplyPendingUpload(AppState &state) {
     seed.PrintLine(">>> SD profile %08lx %s", static_cast<unsigned long>(state.uploaded_hash), state.model_ready ? "loaded" : "FAILED to load");
 }
 
-/**
- * @brief Wires the touchscreen link handlers. Amp changes follow the same path
- *        as USB keys: record the request, and ApplyPendingAmpCommand switches.
- */
 static void InitTouchscreenLink() {
     touchscreen_link::Handlers handlers;
     handlers.select_amp = [](uint32_t command) { requested_amp.store(command, std::memory_order_relaxed); };
@@ -310,10 +270,7 @@ static void SendTelemetry(const AppState &state) {
     touchscreen_link::SendTelemetry(status);
 }
 
-/**
- * @brief Starts audio, then enables the watchdog once the callback is running
- *        to feed it.
- */
+// The watchdog may only start once the callback is running to feed it.
 static void StartAudioAndWatchdog() {
     seed.StartAudio(AudioCallback);
     const uint32_t start_ms = daisy::System::GetNow();
@@ -329,7 +286,7 @@ static void StartAudioAndWatchdog() {
 
 int main() {
     InitHardware();
-    rig.Init(delay_mem, reverb_mem, chorus_mem); // the SDRAM is up after seed.Init()
+    rig.Init(delay_mem, reverb_mem, chorus_mem); // needs the SDRAM, which seed.Init() sets up
     InitUsbConsole();
     InitTouchscreenLink();
 

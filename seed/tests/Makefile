@@ -1,4 +1,3 @@
-# Run from the repository root with make test.
 .DEFAULT_GOAL := test
 NAM_DIR = libs/NeuralAmpModelerCore
 include make/models.mk
@@ -12,14 +11,13 @@ FLAGS = -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer $
 INCLUDES = -Isrc -Itests
 include tests/a2.mk
 
-# Bit-identical engine check (tests/engine_digest_test.cpp). Multiply-add
-# fusion would make the bits depend on the compiler, so it is off here.
+# Multiply-add fusion would make the bits depend on the compiler.
 DIGEST_TEST_BIN = build/tests/engine_digest_test
 ENGINE_DIGESTS = tests/engine_digests.txt
 AUDIO_PATH_SOURCES = src/audio/nam_audio.cpp src/audio/cab_filter.cpp src/audio/output_controls.cpp src/models/amp_models.cpp src/models/a2_lite.cpp src/audio/nam_processor.cpp
 
-# The amp models are downloaded locally and never committed. Without them,
-# run only the tests that do not need them.
+# The models are downloaded locally and never committed. Without them, run only the tests that do
+# not need them.
 MISSING_MODELS = $(filter-out $(wildcard $(A2_MODELS)),$(A2_MODELS))
 
 .PHONY: test

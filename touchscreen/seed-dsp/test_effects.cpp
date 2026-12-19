@@ -1,7 +1,3 @@
-// Host tests for effects: delay (echo times, repeat levels), reverb (measured decay times, level,
-// pre-delay, tone, trails), gate (closing, hysteresis), compressor (static curve, attack), drive
-// (harmonics, aliasing, level), chorus (base delay, level, no clicks), the rig (chain order, link
-// ids); exact dry signal when off, and no blow-ups at extreme settings.  Build and run: bash seed-dsp/test.sh
 #include "effects.h"
 
 #include <chrono>
@@ -29,14 +25,12 @@ constexpr int kBlock = 48;
 static const char *kDelayNames[] = {"Digital", "Tape"};
 static const char *kReverbNames[] = {"Hall", "Room", "Plate", "Spring"};
 
-// Runs `fx` over `in` in 48-sample blocks; returns the output.
 template <class Fx> static std::vector<float> Run(Fx &fx, std::vector<float> in) {
     for (size_t s = 0; s + kBlock <= in.size(); s += kBlock)
         fx.Process(in.data() + s, kBlock);
     return in;
 }
 
-// Noise shaped roughly like a guitar through a cabinet: two one-pole low-passes at 3 kHz.
 static std::vector<float> GuitarNoise(size_t n, float rms) {
     std::mt19937 rng(7);
     std::normal_distribution<float> d(0.0f, 1.0f);
@@ -79,10 +73,8 @@ static bool Finite(const std::vector<float> &v, float limit) {
     return true;
 }
 
-// RT60 of an impulse response in an octave band (DECAY is the decay of the lows and mids; the
-// damping makes the treble die sooner): Schroeder backward integration, slope from -5 to -25 dB.
+// Schroeder backward integration, slope from -5 to -25 dB.
 static double Rt60(const std::vector<float> &raw, double band_hz = 500.0) {
-    // RBJ band-pass, one octave wide.
     const double w = 2 * M_PI * band_hz / 48000.0, alpha = std::sin(w) * std::sinh(std::log(2.0) / 2 * 1.0 * w / std::sin(w));
     const double a0 = 1 + alpha, b0 = alpha / a0, b2 = -alpha / a0, a1 = -2 * std::cos(w) / a0, a2 = (1 - alpha) / a0;
     std::vector<double> h(raw.size());
@@ -103,7 +95,6 @@ static double Rt60(const std::vector<float> &raw, double band_hz = 500.0) {
     return 3.0 * (at(-25) - at(-5)) / 48000.0;
 }
 
-// Energy in a band (simple DFT bins), for tone comparisons.
 static double BandEnergy(const std::vector<float> &v, size_t from, size_t len, double lo, double hi) {
     double sum = 0;
     for (double f = lo; f <= hi; f *= 1.12) {
@@ -121,13 +112,10 @@ static double BandEnergy(const std::vector<float> &v, size_t from, size_t len, d
 static void TestDelay() {
     std::vector<float> mem(Delay::kMemFloats);
 
-    // 1. TIME and FEEDBACK mappings.
     CHECK(std::fabs(Delay::TimeMs(0) - 40) < 0.5 && std::fabs(Delay::TimeMs(100) - 1000) < 5, "TIME 0 -> %.1f ms, 100 -> %.1f ms", Delay::TimeMs(0),
           Delay::TimeMs(100));
 
     for (int model = 0; model < 2; ++model) {
-        // 2. Echoes land at TIME, and each repeat is FEEDBACK times the one before (Digital: the
-        //    loop's low-pass has unity gain at DC, so the sum over an echo is its level).
         for (int16_t t : {0, 30, 60, 100}) {
             Delay d;
             d.Init(mem.data());
@@ -158,7 +146,6 @@ static void TestDelay() {
             }
         }
 
-        // 3. MIX 0, and an effect never turned on, leave the signal exactly as it was.
         {
             auto in = Noise(48000, 0.2f);
             Delay a, b;
@@ -171,7 +158,6 @@ static void TestDelay() {
             CHECK(oa == in && ob == in, "%s: MIX 0 / never on is not exactly the dry signal", kDelayNames[model]);
         }
 
-        // 4. Extreme settings with loud noise stay finite and bounded.
         {
             Delay d;
             d.Init(mem.data());
@@ -181,7 +167,6 @@ static void TestDelay() {
             CHECK(Finite(out, 12.0f), "%s: blew up at FEEDBACK 100", kDelayNames[model]);
         }
 
-        // 5. Turning TIME while a tone plays never steps the output (crossfade).
         {
             Delay d;
             d.Init(mem.data());
@@ -206,16 +191,14 @@ static void TestDelay() {
             CHECK(after < 1.6 * before, "%s: TIME change made a step of %.4f (steady %.4f)", kDelayNames[model], after, before);
         }
 
-        // 6. Trails: echoes of what was played keep going after OFF; nothing played after OFF is
-        //    echoed; then the effect goes idle.
         {
             Delay d;
             d.Init(mem.data());
             int16_t k[4] = {40, 30, 100, 100};
             d.Set(true, uint8_t(model), k);
             std::vector<float> in(48000 * 6, 0.0f);
-            in[48000] = 1.0f;     // played while on
-            in[48000 + 960] = 1.0f; // played 20 ms after OFF
+            in[48000] = 1.0f;
+            in[48000 + 960] = 1.0f;
             std::vector<float> out = in;
             for (size_t s = 0; s + kBlock <= out.size(); s += kBlock) {
                 if (s == 48000 + 480)
@@ -242,7 +225,6 @@ static void TestReverb() {
 
     for (int model = 0; model < 4; ++model) {
         const char *name = kReverbNames[model];
-        // 1. The measured decay time matches DECAY.
         for (int16_t dk : {20, 60}) {
             Reverb r;
             r.Init(mem.data());
@@ -251,16 +233,13 @@ static void TestReverb() {
             std::vector<float> in(size_t(48000 * (Reverb::DecaySeconds(uint8_t(model), dk) * 1.6 + 0.5)), 0.0f);
             in[0] = 1.0f;
             auto out = Run(r, in);
-            out[0] = 0; // the dry impulse
+            out[0] = 0;
             const double want = Reverb::DecaySeconds(uint8_t(model), dk), got = Rt60(out);
             const double tol = 0.1;
             CHECK(std::fabs(got / want - 1) < tol, "%s DECAY %d: RT60 %.2f s, expected %.2f s", name, dk, got, want);
             printf("  %-6s DECAY %3d: RT60 %.2f s at 500 Hz (set %.2f s)\n", name, dk, got, want);
         }
 
-        // 1b. A dark TONE never makes the lows ring longer than DECAY (it only shortens the treble),
-        //     and after OFF the tail dies and the effect goes idle (the touchscreen's defaults, and
-        //     TONE 0, with noise in).
         for (int16_t tk : {0, 45}) {
             Reverb r;
             r.Init(mem.data());
@@ -284,8 +263,6 @@ static void TestReverb() {
             CHECK(!q.Active(), "%s TONE %d: still ringing %.0f s after OFF", name, tk, want * 3 + 3);
         }
 
-        // 2. Full MIX is about as loud as the dry signal, whatever DECAY and TONE (guitar-like
-        //    noise in).
         for (auto [dk, tk] : {std::pair<int16_t, int16_t>{10, 100}, {90, 100}, {50, 0}, {50, 50}}) {
             Reverb r;
             r.Init(mem.data());
@@ -300,7 +277,6 @@ static void TestReverb() {
             printf("  %-6s DECAY %3d TONE %3d: wet level %+.1f dB\n", name, dk, tk, db);
         }
 
-        // 3. PRE-DELAY: nothing comes back before it.
         {
             Reverb r;
             r.Init(mem.data());
@@ -316,7 +292,6 @@ static void TestReverb() {
             CHECK(first >= 2400 && first < 2400 + 2500, "%s PRE-DELAY 50 ms: first reflection at %.1f ms", name, first / 48.0);
         }
 
-        // 4. TONE: a brighter setting leaves more treble in the tail.
         {
             double prev = -1;
             bool rising = true;
@@ -335,7 +310,6 @@ static void TestReverb() {
             CHECK(rising, "%s: TONE doesn't brighten the tail", name);
         }
 
-        // 5. MIX 0 and never-on are exactly dry; extremes stay bounded.
         {
             auto in = Noise(48000, 0.2f);
             Reverb a, b;
@@ -356,8 +330,6 @@ static void TestReverb() {
         }
     }
 
-    // 6. Trails and model switches: the tail rings on after OFF, then the reverb goes idle; a model
-    //    change while ringing stays bounded.
     {
         Reverb r;
         r.Init(mem.data());
@@ -386,7 +358,7 @@ static void TestReverb() {
     }
 }
 
-// Power at a frequency (Goertzel), for whole cycles: amplitude^2 / 2 for a sine.
+// Goertzel, for whole cycles: amplitude^2 / 2 for a sine.
 static double ToneEnergy(const std::vector<float> &v, size_t from, size_t len, double hz) {
     const double w = 2 * M_PI * hz / 48000.0, c = 2 * std::cos(w);
     double s1 = 0, s2 = 0;
@@ -418,7 +390,7 @@ static void TestGate() {
     {
         Gate g;
         g.Set(true, 0, k);
-        auto in = Sine(48000, 220, 0.1f); // -20 dBFS peak: well above
+        auto in = Sine(48000, 220, 0.1f);
         auto out = Run(g, in);
         const double d = PeakDb(out, 24000, 48000) - PeakDb(in, 24000, 48000);
         CHECK(std::fabs(d) < 0.1, "gate: a signal above THRESHOLD changed by %.2f dB", d);
@@ -426,14 +398,13 @@ static void TestGate() {
     {
         Gate g;
         g.Set(true, 0, k);
-        auto in = Sine(48000, 220, 0.0002f); // -74 dBFS: below
+        auto in = Sine(48000, 220, 0.0002f);
         auto out = Run(g, in);
         const double d = PeakDb(out, 24000, 48000) - PeakDb(in, 24000, 48000);
         CHECK(std::fabs(d + Gate::RangeDb(70)) < 1.0, "gate: below THRESHOLD turned down %.1f dB (RANGE %.0f dB)", -d, Gate::RangeDb(70));
         printf("  Gate: -74 dBFS hum turned down %.1f dB\n", -d);
     }
     {
-        // Hysteresis: after a note, a tail between the close and open levels keeps it open.
         Gate g;
         g.Set(true, 0, k);
         auto in = Sine(48000, 220, 0.1f);
@@ -453,8 +424,6 @@ static void TestGate() {
 
 static void TestCompressor() {
     CHECK(std::fabs(Compressor::Ratio(0) - 1) < 1e-3 && std::fabs(Compressor::Ratio(100) - 20) < 0.05, "comp: RATIO 1 .. 20");
-    // Static curve: steady sines at several levels (fast attack, slow release, so the detector holds
-    // the peak); the output peak follows the curve.
     const int16_t k[5] = {50, 46, 0, 70, 33}; // -30 dBFS, about 4:1, 0.1 ms, 0.31 s, about 0 dB
     const float thr = Compressor::ThresholdDb(50), ratio = Compressor::Ratio(46), makeup = Compressor::MakeupDb(33);
     double worst = 0;
@@ -469,7 +438,6 @@ static void TestCompressor() {
     }
     printf("  Comp: static curve within %.2f dB (threshold %.0f dBFS, %.1f:1)\n", worst, thr, ratio);
     {
-        // ATTACK: a jump from -40 to -10 dBFS is only partly turned down after 1 ms at 10 ms attack.
         const int16_t ks[5] = {50, 46, 50, 70, 33};
         Compressor c;
         c.Set(true, 0, ks);
@@ -490,7 +458,7 @@ static void TestCompressor() {
 
 static const char *kDriveNames[] = {"Tube Screamer", "Big Muff", "Klon-style", "Rat"};
 
-// In-place radix-2 FFT (n a power of 2), for the aliasing measurement.
+// n must be a power of 2.
 static void Fft(std::vector<double> &re, std::vector<double> &im) {
     const size_t n = re.size();
     for (size_t i = 1, j = 0; i < n; ++i) {
@@ -514,9 +482,9 @@ static void Fft(std::vector<double> &re, std::vector<double> &im) {
     }
 }
 
-// Harmonic distortion of a 220 Hz sine; and the audible aliasing of a 996 Hz sine (a whole number
-// of cycles in 32768 samples): the energy below 16 kHz that isn't at a harmonic, relative to the
-// output. Folding into 18-24 kHz is left out: inaudible, and the cabinet removes it.
+// The aliasing is of a 996 Hz sine (a whole number of cycles in 32768 samples): the energy below 16
+// kHz that isn't at a harmonic, relative to the output. Folding into 18-24 kHz is left out:
+// inaudible, and the cabinet removes it.
 static void DriveSpectrum(int model, int16_t gain, double &thd_db, double &alias_db) {
     {
         Drive d;
@@ -531,7 +499,7 @@ static void DriveSpectrum(int model, int16_t gain, double &thd_db, double &alias
         thd_db = 10 * std::log10(h / f1 + 1e-30);
     }
     {
-        constexpr size_t kN = 32768, kBin = 680; // 996.1 Hz
+        constexpr size_t kN = 32768, kBin = 680;
         Drive d;
         const int16_t k[3] = {gain, 100, 50};
         d.Set(true, uint8_t(model), k);
@@ -565,7 +533,6 @@ static void TestDrive() {
         }
         CHECK(rising, "%s: more GAIN doesn't add harmonics", name);
 
-        // LEVEL is the output level: +10 dB from 50 to 75.
         double rms[2];
         for (int i = 0; i < 2; ++i) {
             Drive d;
@@ -581,7 +548,7 @@ static void TestDrive() {
         const int16_t kx[3] = {100, 100, 100};
         d.Set(true, uint8_t(model), kx);
         auto out = Run(d, Noise(48000 * 2, 1.0f));
-        // The clean signal is added back (Tube Screamer, Klon), so peaks follow the noise's.
+        // The Tube Screamer and Klon add the clean signal back, so peaks follow the noise's.
         CHECK(Finite(out, 20.0f), "%s: blew up with loud noise at GAIN 100", name);
     }
     auto in = Noise(48000, 0.1f);
@@ -595,7 +562,6 @@ static void TestChorus() {
     static const char *names[] = {"Classic", "Dimension", "Ensemble"};
     for (int model = 0; model < 3; ++model) {
         {
-            // DEPTH 0, MIX 100: a pure delay of the base time (the voices all identical then).
             Chorus c;
             c.Init(mem.data());
             const int16_t k[3] = {50, 0, 100};
@@ -610,8 +576,6 @@ static void TestChorus() {
             CHECK(err < 1e-5, "%s: DEPTH 0 isn't a clean %.0f ms delay (error %.2g)", names[model], base / 48.0, err);
         }
         {
-            // DEPTH moves the pitch (the output isn't the delayed input any more) at the same level,
-            // and changing RATE mid-note doesn't click.
             Chorus c;
             c.Init(mem.data());
             int16_t k[3] = {40, 80, 50};
@@ -632,7 +596,6 @@ static void TestChorus() {
             CHECK(after < 1.5 * before, "%s: a RATE change made a step of %.3f (steady %.3f)", names[model], after, before);
         }
         for (int16_t mix : {50, 100}) {
-            // About the same loudness at any MIX (guitar-like noise).
             Chorus c;
             c.Init(mem.data());
             const int16_t k[3] = {40, 80, mix};
@@ -662,8 +625,6 @@ static void TestRig() {
         v[100] = 1.0f;
         return v;
     };
-    // A delay turned on through the link's ids: after the amp by default, before it when the chain
-    // puts it there.
     for (bool before : {false, true}) {
         Rig r;
         r.Init(dm.data(), rm.data(), cm.data());
@@ -672,7 +633,7 @@ static void TestRig() {
         const int16_t vals[4] = {30, 0, 100, 100};
         for (uint16_t i = 0; i < 4; ++i)
             r.SetParam(uint16_t(base | i), vals[i]);
-        r.SetParam(0x0C00, 50); // the cabinet's: not run by Rig, ignored
+        r.SetParam(0x0C00, 50); // the cabinet's, which Rig doesn't run
         if (before) {
             const uint8_t order[] = {Rig::kDelay, Rig::kGate, Rig::kAmp, Rig::kReverb};
             r.SetChain(order, 4);
@@ -688,7 +649,6 @@ static void TestRig() {
               "rig: delay %s the amp, echo in pre %d, in post %d", before ? "before" : "after", echo_pre, echo_post);
     }
     {
-        // The touchscreen can put every effect but the cabinet in the chain.
         Rig r;
         r.Init(dm.data(), rm.data(), cm.data());
         r.SetFx(Rig::kDelay, true, 0);

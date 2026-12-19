@@ -5,16 +5,15 @@
 #include <atomic>
 
 namespace link_uart {
-// USART1 (rev2.h), received by DMA, at the protocol's baud rate (SLP_BAUD).
 static daisy::UartHandler uart;
 // DMA can only reach some RAM; libDaisy's section macro puts the buffer there.
 static uint8_t DMA_BUFFER_MEM_SECTION dma_buf[256];
-// Single-producer / single-consumer ring between the DMA callback and the main loop.
+// Single producer (the DMA callback), single consumer (the main loop).
 static uint8_t ring[2048];
 static std::atomic<uint32_t> ring_head{0};
 static std::atomic<uint32_t> ring_tail{0};
 
-// UART DMA interrupt: copy bytes only. If the ring is full, drop them; the protocol resyncs.
+// Interrupt. Drops bytes when the ring is full; the protocol resyncs.
 static void OnReceive(uint8_t *data, size_t size, void *, daisy::UartHandler::Result result) {
     if (result != daisy::UartHandler::Result::OK)
         return;
@@ -52,7 +51,6 @@ void Init() {
 }
 
 size_t Read(uint8_t *data, size_t max_size) {
-    // Clear line-error flags left by damaged bytes, and listen again should reception stop.
     USART1->ICR = USART_ICR_FECF | USART_ICR_NECF | USART_ICR_ORECF | USART_ICR_PECF;
     if (!uart.IsListening()) {
         uart.DmaListenStop();
@@ -70,4 +68,4 @@ size_t Read(uint8_t *data, size_t max_size) {
 }
 
 void Send(const uint8_t *data, size_t size) { uart.BlockingTransmit(const_cast<uint8_t *>(data), size); }
-} // namespace link_uart
+}

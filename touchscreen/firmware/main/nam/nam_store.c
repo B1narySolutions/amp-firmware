@@ -27,11 +27,9 @@ static const char *TAG = "nam_store";
 #define INDEX_PATH     CACHE_DIR "/index.tsv"
 #define INDEX_MAX      64
 
-// The scan index: what each .nam file was the last time it was seen, keyed by name, size and
-// modification time. An unchanged file then needs no read or hash at all: a good one goes
-// straight to its cache file, a rejected one straight to its reason. Lines are
-// A scan trusts this index for a file whose name, size and modification time are unchanged, so it
-// misses new content with the same three.
+// An unchanged .nam file needs no read or hash: the index goes straight to its cache file or its
+// rejection reason. It misses new content with the same name, size and modification time. One line
+// per file:
 // "name<TAB>size<TAB>mtime<TAB>sha256 hex<TAB>reason (empty if accepted)".
 typedef struct {
     char name[96];
@@ -41,7 +39,7 @@ typedef struct {
     char reason[96];
 } index_entry_t;
 
-// Cache file: this header, then the packed weights (little-endian float32).
+// Followed by the packed weights (little-endian float32).
 typedef struct {
     uint32_t magic;
     uint32_t crc32;
@@ -55,7 +53,7 @@ typedef struct {
     float weights[NAM_A2_WEIGHT_COUNT];
 } profile_t;
 
-// All in PSRAM: up to AMP_MODELS_MAX_SD profiles of ~7.6 KB each.
+// In PSRAM: up to AMP_MODELS_MAX_SD profiles of ~7.6 KB each.
 static profile_t *s_profiles;
 static int s_count;
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
@@ -88,7 +86,6 @@ const float *nam_store_weights(uint32_t hash, char *name, size_t name_len) {
     return NULL;
 }
 
-// File name without directory and ".nam", for profiles whose file has no metadata name.
 static void display_name(const char *file, const char *meta, char *out, size_t cap) {
     if (meta && meta[0]) {
         strlcpy(out, meta, cap);
@@ -106,7 +103,7 @@ static bool read_cache(const char *path, profile_t *p, uint32_t *crc_out) {
     bool ok = fread(&h, sizeof(h), 1, f) == 1 && h.magic == CACHE_MAGIC &&
               fread(p->weights, sizeof(p->weights), 1, f) == 1;
     fclose(f);
-    // A torn or tampered cache file is just ignored and rebuilt from the .nam.
+    // A torn or tampered cache file is rebuilt from the .nam.
     if (!ok || slp_crc32(0, (const uint8_t *)p->weights, sizeof(p->weights)) != h.crc32) return false;
     h.name[sizeof(h.name) - 1] = '\0';
     strlcpy(p->name, h.name, sizeof(p->name));
@@ -128,7 +125,7 @@ static void write_cache(const char *path, const profile_t *p, const char *source
     if (!ok) remove(path);
 }
 
-// SHA-256 of the whole file (the cache key) and its contents in a PSRAM buffer, NUL-terminated.
+// Returns the contents NUL-terminated, in PSRAM.
 static char *read_file(const char *path, size_t *len, uint8_t sha[32], const char **why) {
     struct stat st;
     if (stat(path, &st) != 0) { *why = "can't read the file"; return NULL; }
@@ -207,11 +204,10 @@ static void scan(void) {
     }
     mkdir(CACHE_DIR, 0775);
 
-    s_count = 0; // a rescan rewrites the profiles; nothing is served until each is ready again
+    s_count = 0; // nothing is served until each profile is ready again
     int n_list = 0, accepted = 0, rejected = 0, from_cache = 0;
     amp_model_t *list = heap_caps_calloc(AMP_MODELS_MAX_SD, sizeof(amp_model_t), MALLOC_CAP_SPIRAM);
     nam_a2_t *conv = heap_caps_malloc(sizeof(*conv), MALLOC_CAP_SPIRAM);
-    // Last scan's index, and the one this scan writes (only files that still exist).
     index_entry_t *old_idx = heap_caps_calloc(INDEX_MAX, sizeof(index_entry_t), MALLOC_CAP_SPIRAM);
     index_entry_t *new_idx = heap_caps_calloc(INDEX_MAX, sizeof(index_entry_t), MALLOC_CAP_SPIRAM);
     const int n_old = old_idx ? index_load(old_idx) : 0;
@@ -238,7 +234,6 @@ static void scan(void) {
         uint32_t crc;
         bool done = false;
         if (known && known->reason[0]) {
-            // Unchanged since it was rejected: same reason, no read.
             strlcpy(reason, known->reason, sizeof(reason));
             strlcpy(hex, known->sha, sizeof(hex));
             why = reason;
@@ -274,7 +269,6 @@ static void scan(void) {
             heap_caps_free(json);
         }
 
-        // Remember this file for the next scan (only when we know its hash).
         if (have_stat && hex[0] && n_new < INDEX_MAX) {
             index_entry_t *ie = &new_idx[n_new++];
             strlcpy(ie->name, e->d_name, sizeof(ie->name));
@@ -291,7 +285,6 @@ static void scan(void) {
             rejected++;
             ESP_LOGW(TAG, "%s rejected: %s", e->d_name, why);
         } else if (nam_store_weights(p->hash, NULL, 0)) {
-            // Same weights as a profile already listed (only [0, accepted) is published).
             ESP_LOGI(TAG, "%s duplicates an earlier profile; skipped", e->d_name);
             continue;
         } else {
@@ -299,7 +292,7 @@ static void scan(void) {
             snprintf(m->desc, sizeof(m->desc), "From the SD card (A2-Lite, CRC %08lx)", (unsigned long)p->hash);
             m->sd_hash = p->hash;
             accepted++;
-            s_count = accepted; // publish as we go: nam_store_weights() only reads [0, s_count)
+            s_count = accepted; // nam_store_weights() only reads [0, s_count)
             ESP_LOGI(TAG, "%s -> \"%s\", CRC32 %08lx", e->d_name, p->name, (unsigned long)p->hash);
         }
         n_list++;
@@ -329,7 +322,7 @@ static void store_task(void *arg) {
     (void)arg;
     for (;;) {
         scan();
-        ulTaskNotifyTake(pdTRUE, portMAX_DELAY); // nam_store_rescan()
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY); // woken by nam_store_rescan()
     }
 }
 
@@ -343,6 +336,6 @@ void nam_store_start(void) {
         set_status(false, false, 0, 0, "out of memory");
         return;
     }
-    // Low priority, PSRAM stack: the card and the JSON never hold up the UI or the link.
+    // Low priority, so the card and the JSON never hold up the UI or the link.
     xTaskCreatePinnedToCoreWithCaps(store_task, "nam_store", 8192, NULL, 2, &s_task, 0, MALLOC_CAP_SPIRAM);
 }

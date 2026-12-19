@@ -19,7 +19,6 @@ bool NamProcessor::SetModel(std::unique_ptr<AmpModel> model, double sample_rate_
     if (max_block_size == 0 || max_block_size > static_cast<std::size_t>(std::numeric_limits<int>::max()))
         return false;
 
-    // No resampling: the model's rate must match the audio rate.
     if (model->SampleRate() != sample_rate_hz)
         return false;
 

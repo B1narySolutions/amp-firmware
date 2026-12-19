@@ -1,6 +1,3 @@
-"""The hardware test suite: runs each test against a device (the board or the
-simulation), saves the captures, and returns the measurements."""
-
 import struct
 
 import numpy as np
@@ -11,7 +8,6 @@ LOAD_PERCENT = 80
 
 
 def write_wav(path, frames):
-    """32-bit float WAV, readable by Audacity and numpy alike."""
     frames = np.ascontiguousarray(frames, dtype="<f4")
     channels = frames.shape[1]
     data = frames.tobytes()
@@ -32,7 +28,6 @@ class Suite:
         self.plots = {}
 
     def capture(self, name, stimulus, load=0):
-        """Plays and records, saves both as WAVs, and tracks callback timing."""
         self.device.set_load(load)
         recording, timing = self.device.play_record(stimulus)
         write_wav(self.captures / f"{name}_stimulus.wav", stimulus)
@@ -42,10 +37,7 @@ class Suite:
         self.timing["callbacks"] += timing["callbacks"]
         return recording
 
-    # Each test returns a dict of measurements.
-
     def routing(self):
-        """Which output reaches which input, and the leakage between them."""
         gains = np.zeros((2, 2))
         for out_ch in (0, 1):
             channels = (out_ch == 0, out_ch == 1)
@@ -65,7 +57,6 @@ class Suite:
         }
 
     def noise(self, in_ch, load):
-        """Silence out: the noise floor at the input, with spurs and hum."""
         name = "noise_load" if load else "noise"
         rec = self.capture(name, an.stereo(an.silence(4.0)), load)
         x = an.settled(rec[:, in_ch], 0.5)
@@ -82,7 +73,6 @@ class Suite:
         }
 
     def tones(self, in_ch, noise):
-        """SNR from a near-full-scale tone, dynamic range from a -60 dBFS one."""
         loud = an.tone_metrics(an.settled(self.capture("tone_-1dBFS", an.stereo(an.tone(1000.0, -1.0, 2.0)))[:, in_ch]), 1000.0)
         quiet = an.tone_metrics(an.settled(self.capture("tone_-60dBFS", an.stereo(an.tone(1000.0, -60.0, 3.0)))[:, in_ch]), 1000.0)
         # Full-scale out arrives at loud's level + 1 dB; SNR is that over the
@@ -101,8 +91,6 @@ class Suite:
         }
 
     def linearity(self, in_ch):
-        """Stepped 1 kHz tone from -60 to 0 dBFS: gain and THD+N at each level,
-        and where the chain starts to clip."""
         levels = np.arange(-60.0, 0.1, 3.0)
         segment = 0.3
         mono = np.concatenate([an.tone(1000.0, level, segment) for level in levels])
@@ -126,7 +114,6 @@ class Suite:
         }
 
     def sweep(self, in_ch):
-        """Log sweep: impulse response, latency, polarity, frequency response."""
         sweep = an.log_sweep(10.0, 23000.0, -12.0, 5.0)
         played = np.concatenate([sweep, an.silence(1.5)])
         rec = self.capture("sweep", an.stereo(played))[:, in_ch]
@@ -143,15 +130,12 @@ class Suite:
         }
 
     def continuity(self, in_ch):
-        """A long tone under CPU load; any dropped or repeated block shows up
-        as a burst in the residual."""
         freq = 997.0
         rec = self.capture("continuity", an.stereo(an.tone(freq, -6.0, 12.0)), LOAD_PERCENT)[:, in_ch]
         events, residual_dbfs, threshold_dbfs = an.find_glitches(an.settled(rec, 0.2), freq)
         return {"seconds": 12.0, "load_percent": LOAD_PERCENT, "glitches": len(events), "glitch_samples": events[:20], "residual_dbfs": round(residual_dbfs, 1), "threshold_dbfs": round(threshold_dbfs, 1)}
 
     def knobs(self):
-        """Raw volume and tone ADC readings, held still, once a block."""
         readings, _ = self.device.record_knobs(1000)
         result = {}
         for i, name in enumerate(("volume", "tone")):
@@ -163,7 +147,7 @@ class Suite:
         results = {"device": self.device.identify(), "tests": {}}
         tests = results["tests"]
 
-        # Routing first: the rest analyze the input the loopback reaches.
+        # First, because the rest analyze the input the loopback reaches.
         self.log("routing: which output reaches which input")
         tests["routing"] = self.routing()
         in_ch = tests["routing"]["in_channel"]

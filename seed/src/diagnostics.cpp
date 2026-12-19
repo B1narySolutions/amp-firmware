@@ -12,9 +12,6 @@ std::atomic<uint32_t> total_callback_us{0};
 std::atomic<uint32_t> overruns{0};
 static_assert(ATOMIC_INT_LOCK_FREE == 2, "Audio counters must be lock-free");
 
-// Process must never allocate (amp_model.h). The host tests check that; this
-// catches it on the board. The callback marks itself, operator new counts
-// what is allocated meanwhile, and the status report prints an error.
 std::atomic<bool> in_audio_callback{false};
 std::atomic<uint32_t> callback_allocations{0};
 
@@ -32,9 +29,8 @@ uint32_t input_mark = 0;
 uint32_t layer_marks[a2_lite::kLayers] = {};
 uint32_t head_mark = 0;
 
-// Prints average cycles per block for each A2-Lite stage since the last
-// table. cyc/MAC divides a layer's cycles by its dilated-tap multiply-adds
-// (kernel * 9 per frame), so it is comparable across kernel sizes.
+// cyc/MAC divides a layer's cycles by its dilated-tap multiply-adds (kernel * 9 per frame), so it
+// is comparable across kernel sizes.
 void ReportProfile() {
     const uint32_t blocks = profile_blocks;
     profile_blocks = 0;
@@ -68,8 +64,6 @@ void ReportProfile() {
 }
 #endif
 
-// Prints the supply and headphone jack state at startup and when either
-// changes, and the supply every second while +5V is too low to play.
 void ReportBoard(const diagnostics::StatusSnapshot &snapshot) {
     const bool supply_changed = !board_reported || snapshot.supply_good != reported_supply;
     const bool headphones_changed = snapshot.headphones_in != reported_headphones;
@@ -78,7 +72,6 @@ void ReportBoard(const diagnostics::StatusSnapshot &snapshot) {
     reported_supply = snapshot.supply_good;
     reported_headphones = snapshot.headphones_in;
 
-    // While +5V is low nothing plays, whatever is plugged in.
     const auto millivolts = static_cast<unsigned long>(snapshot.supply_volts * 1000.0f + 0.5f);
     if (!snapshot.supply_good) {
         daisy::DaisySeed::PrintLine(">>> +5V LOW (%lu mV): headphone and speaker outputs muted", millivolts);
@@ -90,11 +83,10 @@ void ReportBoard(const diagnostics::StatusSnapshot &snapshot) {
     if (supply_changed || headphones_changed)
         daisy::DaisySeed::PrintLine(snapshot.headphones_in ? ">>> headphones plugged in (J4): speaker output (J5) muted" : ">>> no headphones plugged in (J4): speaker output (J5) on");
 }
-} // namespace
+}
 
-// Replaces the standard operator new for the whole firmware, adding that
-// count. Like the toolchain's own, it aborts when malloc fails: newlib-nano's
-// libstdc++ is built without exceptions, so it never throws bad_alloc.
+// newlib-nano's libstdc++ is built without exceptions,
+// so this aborts instead of throwing bad_alloc.
 void *operator new(std::size_t size) {
     if (in_audio_callback.load(std::memory_order_relaxed))
         callback_allocations.fetch_add(1, std::memory_order_relaxed);
@@ -165,7 +157,7 @@ void ReportIfDue(daisy::DaisySeed &seed, const StatusSnapshot &snapshot) {
         daisy::DaisySeed::PrintLine(">>> OVERRUN: %lu audio blocks took longer than %lu us", static_cast<unsigned long>(overrun_count), static_cast<unsigned long>(kBlockBudgetUs));
     ReportBoard(snapshot);
 
-    // An allocation in the callback is a bug; hwtest fails a run that shows one.
+    // hwtest/firmware_check.py matches this message.
     if (const uint32_t allocations = callback_allocations.exchange(0))
         daisy::DaisySeed::PrintLine("ERROR: %lu allocations in the audio callback", static_cast<unsigned long>(allocations));
 #ifdef A2_LITE_PROFILE
@@ -174,4 +166,4 @@ void ReportIfDue(daisy::DaisySeed &seed, const StatusSnapshot &snapshot) {
         ReportProfile();
 #endif
 }
-} // namespace diagnostics
+}

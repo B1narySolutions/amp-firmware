@@ -6,7 +6,6 @@
 #include <limits>
 #include <new>
 
-// Passes audio through and records how it was prepared.
 class FakeModel : public AmpModel {
   public:
     explicit FakeModel(double sample_rate_hz = 48000.0) : sample_rate_hz_(sample_rate_hz) {}
@@ -45,8 +44,7 @@ int main() {
     auto resetting = std::make_unique<FakeModel>();
     auto *reset = resetting.get();
     assert(processor.SetModel(std::move(resetting), 48000.0, 48));
-    assert(reset->resets == 1 && reset->reset_block_size == 48); // SetModel must reset exactly once.
-    // A failed replacement keeps the previous model and block size.
+    assert(reset->resets == 1 && reset->reset_block_size == 48);
     assert(!processor.SetModel(std::make_unique<FailingModel>(), 48000.0, 96));
     assert(!processor.Process(input.data(), output.data(), 49));
     assert(!processor.Process(nullptr, output.data(), 48));

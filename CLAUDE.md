@@ -13,20 +13,22 @@ Both firmwares compile the link protocol, `touchscreen/firmware/main/seed_link_p
 compiles the effects and tuner in `touchscreen/seed-dsp/`. A change to either is a change to both
 ends.
 
-When the same mistake keeps coming up, add a check instead of a rule here. Keep facts in a comment
-beside the code that depends on them, and put plans and results in pull requests, not documents.
+When the same mistake keeps coming up, add a check instead of a rule here. Put plans and results
+in pull requests, not documents.
 
 ## Comments
 
-Nothing checks a comment, so prefer code that doesn't need one.
+Default to none. Nothing checks a comment, and the next agent copies whatever it finds.
 
-- Make names, types and small functions say what the code does. Don't narrate steps.
-- Comment only on what the code can't show: a hardware limit, a measurement, a threading or ownership
-  rule, a rejected alternative, or a surprising choice.
-- If a claim can be a `static_assert`, a test or a named constant, make it one.
+- Never write a comment that excuses a workaround. Fix the cause, or stop and say what blocks it.
+- Never narrate steps, label sections, restate a name or signature, or record history. Make names,
+  types and small functions say it, and make a claim a `static_assert`, a test or a named constant.
+- Keep a comment only for what the code can't show: a hardware, compiler or library quirk, a
+  measurement, a rejected alternative, a threading or ownership rule, or a unit.
 - Check any precise claim ("only when", "never", a number) against the code before writing it, and
-  fix or delete the comments a change makes wrong.
-- For a change to the Seed's comments only, run `make check-comment-only` in `seed/`.
+  delete the comments a change makes wrong.
+- `make check-comments` fails on the worst kinds. For a change to the Seed's comments only, run
+  `make check-comment-only` in `seed/`.
 
 ## Hardware
 

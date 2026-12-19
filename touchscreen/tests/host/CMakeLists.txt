@@ -1,6 +1,4 @@
-# Host unit tests for the Seed link protocol (no ESP-IDF). Run with tools/run_host_tests.ps1, or:
-#   cmake -S tests/host -B build/host -G Ninja && cmake --build build/host && build/host/host_tests
-# (macOS/Linux: tools/run_host_tests.sh does the same.)
+# Run with tools/run_host_tests.sh, or tools/run_host_tests.ps1 on Windows.
 cmake_minimum_required(VERSION 3.16)
 project(seed_link_host_tests C)
 
@@ -20,7 +18,6 @@ endif()
 
 add_library(slp STATIC ${PROTO_SRC} "${NAM_DIR}/nam_a2.c")
 target_include_directories(slp PUBLIC "${PROTO_DIR}" "${NAM_DIR}")
-# The receiver as the Seed's effects build has it, with the tuner hook (slp_receiver.h).
 target_compile_definitions(slp PUBLIC SLP_RX_TUNER)
 target_compile_options(slp PRIVATE ${WARN} ${SAN})
 set_property(TARGET slp PROPERTY C_STANDARD 99)
@@ -36,20 +33,16 @@ endif()
 target_compile_options(host_tests PRIVATE ${WARN} ${SAN})
 set_property(TARGET host_tests PROPERTY C_STANDARD 11)
 
-# Runs the .nam loader on one file (tools/nam_diff_test.py compares it with convert_a2.py).
 add_executable(nam_check nam_check.c)
 target_link_libraries(nam_check PRIVATE slp)
 target_compile_options(nam_check PRIVATE ${WARN} ${SAN})
 set_property(TARGET nam_check PROPERTY C_STANDARD 11)
 
-# Runs the Seed-side receiver on a PC serial port against the real ESP32 (Windows, macOS, Linux).
 add_executable(seed_sim seed_sim.c)
 target_link_libraries(seed_sim PRIVATE slp)
 target_compile_options(seed_sim PRIVATE ${WARN} ${SAN})
 set_property(TARGET seed_sim PROPERTY C_STANDARD 11)
 
-# Prints one encoded frame per message type (tools/test_slp_py.py checks them against
-# wire_examples.txt).
 add_executable(slp_examples examples.c)
 target_link_libraries(slp_examples PRIVATE slp)
 target_compile_options(slp_examples PRIVATE ${WARN} ${SAN})

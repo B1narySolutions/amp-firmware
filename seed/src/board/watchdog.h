@@ -18,14 +18,13 @@ constexpr uint32_t kKeyFeed = 0xAAAA;
 
 inline void Feed() { IWDG1->KR = kKeyFeed; }
 
-// Starts it with a 10 ms timeout. Nothing may call Feed until this returns:
-// a feed relocks the registers between the unlock and the writes.
+// Nothing may call Feed until this returns: a feed relocks
+// the registers between the unlock and the writes.
 inline void Start() {
     // Starting it also starts the LSI clock; the reset timeout is 512 ms.
     IWDG1->KR = kKeyStart;
 
-    // Set divide by 4 and the 10 ms reload, and wait for both to arrive in
-    // the watchdog's clock domain (about 0.2 ms).
+    // PR and RLR take about 0.2 ms to arrive in the watchdog's clock domain.
     IWDG1->KR = kKeyUnlock;
     IWDG1->PR = 0;
     IWDG1->RLR = kReload;
@@ -34,4 +33,4 @@ inline void Start() {
     }
     Feed();
 }
-} // namespace watchdog
+}
