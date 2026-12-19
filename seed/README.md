@@ -54,9 +54,14 @@ make monitor
 The firmware is too big for the Seed's 128 KB internal flash, so it runs under the Daisy bootloader:
 the bootloader sits in the internal flash, the firmware in the 8 MB QSPI flash, and at power-up the
 bootloader copies it into the AXI SRAM and starts it, 2 s after power-up. `make upload`
-(`scripts/flash_boot.sh`) backs up what is on the Seed to `build/backups/`, installs the bootloader if
-it isn't there yet, and flashes the firmware through it. `bash scripts/flash_boot.sh --restore FILE`
-puts an internal-flash backup back, which removes the bootloader.
+(`scripts/flash_boot.sh`) installs the bootloader if it isn't there yet and flashes the firmware
+through it.
+
+The bootloader can't read firmware back off the Seed, so `make upload` can't save what was there.
+It keeps a copy of each image it flashes in `build/flashed/` instead, until `make clean`;
+`bash scripts/flash_boot.sh FILE` puts one back. Before installing the bootloader, it backs up the
+internal flash to `build/backups/`; `bash scripts/flash_boot.sh --restore FILE` puts that back, which
+removes the bootloader.
 
 If this firmware is already running, `make upload` sends it `B` over USB
 serial and it reboots into the bootloader on its own. Otherwise (first flash, other

@@ -1,5 +1,6 @@
 #!/bin/bash
-# Flashes the Seed3 over USB (DFU), always reading a backup of what's on it first.
+# Flashes the Seed3 over USB (DFU), backing up the internal flash before overwriting it. The Daisy
+# bootloader can't read the QSPI flash back (see seed/scripts/flash_boot.sh), so an app there is lost.
 #
 #   bash seed3-link-firmware/flash.sh                    build/seed3-link/seed3-link-boot.bin into the
 #                                                        QSPI flash, installing the Daisy bootloader
@@ -124,7 +125,7 @@ if [[ $mode == internal ]]; then
 fi
 
 # 3. Bootloader build: install the Daisy bootloader if the STM32's DFU answered (no bootloader yet, or a
-#    'U'), then back up the QSPI region the app goes into and flash the app through the bootloader.
+#    'U'), then flash the app through the bootloader.
 if [[ $(dfu_kind) == stm ]]; then
     flash 0x08000000 "$work/daisy-bootloader.bin"
     echo "Installed the Daisy bootloader. To remove it and put the old firmware back:"
@@ -132,9 +133,5 @@ if [[ $(dfu_kind) == stm ]]; then
     wait_dfu 10
 fi
 [[ $(dfu_kind) == daisy ]] || { echo "The Daisy bootloader didn't answer; press RESET and run this again." >&2; exit 1; }
-qspi_backup="$work/backups/qspi-0x90040000-512k-$stamp.bin"
-dfu-util -d 0483:df11 -a 0 -s 0x90040000:524288 -U "$qspi_backup" > "$work/backup.log" 2>&1 \
-    || { cat "$work/backup.log"; echo "QSPI backup failed; not flashing." >&2; exit 1; }
-echo "Backed up the QSPI app region to $qspi_backup"
 flash 0x90040000 "$image"
 echo "Flashed $image. It starts 2 s after power-up (the bootloader's DFU window)."
