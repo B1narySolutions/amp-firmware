@@ -17,49 +17,39 @@
 #include "esp_log.h"
 #include "nvs.h"
 #include <ctype.h>
+#include <stddef.h>
 #include <string.h>
 #include <stdio.h>
 
 static const char *TAG = "ui";
 
-// ---------------------------------------------------------------------------------------------
-// App state. Mirrors the preview's App component state (preview/index.html). The audio state
-// (chain, on/bypass, models, knobs, master, mute) lives in rig_state: read it through rig(),
-// change it only through the rig_set_*() calls, which also tell the Seed link.
+// Only view state lives here. The audio state is in rig_state: read it through rig(), change it
+// only through the rig_set_*() calls, which also tell the Seed link.
 
 static uint8_t s_selected_fx = FX_AMP;
 static bool s_dirty = false;
-static bool s_wifi_on = true;   // TODO: drive the real radios; these are UI settings only so far
-static bool s_ble_on = true;
 static char s_preset_name[32] = "Preset 1";
-// "Seed controls only" (Settings): the rail and effect panel give way to one page holding only
-// what the Seed acts on today. Effects come back to the full UI as the Seed implements them.
 static bool s_seed_only;
 
-// ---------------------------------------------------------------------------------------------
-// Widgets
-
 static lv_obj_t *s_chips[UI_EFFECT_COUNT];   // indexed by fx, NULL when not in the chain
-static lv_obj_t *s_rail;                     // scrollable chain (chips + "+" button)
+static lv_obj_t *s_rail;
 static lv_obj_t *s_fx_swatch, *s_fx_title, *s_fx_subtitle;
 static lv_obj_t *s_model_row, *s_amp_status;
 static lv_obj_t *s_knob_row;
 static lv_obj_t *s_curve_col, *s_curve_caption;
 static lv_obj_t *s_preset_label, *s_edited_badge;
-static lv_obj_t *s_preset_group, *s_save_btn; // top bar; hidden in Seed controls only
-static lv_obj_t *s_wifi_dot, *s_ble_dot;
+static lv_obj_t *s_preset_group, *s_save_btn;
 static lv_obj_t *s_meter_in, *s_meter_out, *s_meter_mock;
 static lv_obj_t *s_master_slider, *s_master_value;
 static lv_obj_t *s_mute_btn, *s_mute_label;
 static lv_obj_t *s_settings_backdrop, *s_backlight_slider, *s_backlight_value;
-static lv_obj_t *s_wifi_switch, *s_wifi_knob, *s_ble_switch, *s_ble_knob;
 static lv_obj_t *s_drawer_backdrop;
 static lv_obj_t *s_preset_names[UI_PRESET_COUNT];
 static lv_obj_t *s_catalog_backdrop;
 static lv_obj_t *s_catalog_pills[UI_CHAIN_MAX];
-static lv_obj_t *s_screen, *s_rail_band, *s_fx_panel, *s_presets_btn, *s_wifi_status, *s_ble_status;
-static lv_obj_t *s_tuner_btn; // shown only while the Seed reports a tuner (seed_link_get_tuner)
-static lv_obj_t *s_wifi_row, *s_ble_row, *s_seed_only_switch, *s_seed_only_knob;
+static lv_obj_t *s_screen, *s_rail_band, *s_fx_panel, *s_presets_btn;
+static lv_obj_t *s_tuner_btn; // shown only while the Seed reports a tuner
+static lv_obj_t *s_seed_only_switch, *s_seed_only_knob;
 
 static void rebuild_rail(void);
 static void rebuild_panel(void);
@@ -68,10 +58,6 @@ static void update_cab_curve(void);
 static void apply_external_changes(void);
 static void seed_page_refresh(void);
 static void seed_page_build_cards(void);
-
-// ---------------------------------------------------------------------------------------------
-// Persistence: SAVE writes the whole rig to NVS; it's restored at boot. Settings (backlight,
-// radios) are stored separately whenever the Settings card closes.
 
 #define NVS_NS        "ui"
 #define NVS_KEY_RIG   "rig"
@@ -96,19 +82,20 @@ typedef struct {
     uint8_t chain_len;
     uint8_t chain[UI_CHAIN_MAX];
     uint8_t on[UI_EFFECT_COUNT];
-    uint8_t model[UI_EFFECT_COUNT];        // for the AMP: built-in index, used when amp_sd_hash is 0
+    uint8_t model[UI_EFFECT_COUNT];        // the AMP's is used only when amp_sd_hash is 0
     int8_t knobs[UI_EFFECT_COUNT][UI_MAX_KNOBS];
     uint8_t master_volume;
     char preset_name[32];
-    uint32_t amp_sd_hash;                  // SD amp profile (CRC32 of its weights), 0 = built-in
-    char amp_sd_name[32];                  // its name, to say which profile is missing if the card lacks it
+    uint32_t amp_sd_hash;                  // 0 = built-in
+    char amp_sd_name[32];                  // says which profile is missing if the card lacks it
 } saved_rig_t;
 
 typedef struct {
     uint8_t backlight_pct;
-    uint8_t wifi_on, ble_on;
+    uint8_t reserved[2];        // keeps seed_only where already saved settings have it
     uint8_t seed_only;          // added later: older firmware saved only the first three bytes
 } saved_settings_t;
+_Static_assert(offsetof(saved_settings_t, seed_only) == 3, "Saved settings would be misread");
 
 static void save_rig(void) {
     rig_full_t cur;
@@ -154,14 +141,14 @@ static bool rig_is_valid(const saved_rig_t *r) {
 
 static void load_saved_state(void) {
     nvs_handle_t h;
-    if (nvs_open(NVS_NS, NVS_READONLY, &h) != ESP_OK) return; // nothing saved yet
+    if (nvs_open(NVS_NS, NVS_READONLY, &h) != ESP_OK) return;
 
     saved_rig_t r = { 0 };
     size_t len = sizeof(r);
     esp_err_t err = nvs_get_blob(h, NVS_KEY_RIG, &r, &len);
     if (err == ESP_OK && len == sizeof(saved_rig_v1_t) && r.magic == RIG_MAGIC_V1) {
-        // Older firmware listed four amps (Twin, AC30, Plexi, Mesa); the Seed has three
-        // (Twin65, AC30, JCM800 G5). Plexi and Mesa both become the JCM800 G5.
+        // Older firmware listed Twin, AC30, Plexi and
+        // Mesa. Plexi and Mesa both become the JCM800 G5.
         saved_rig_v1_t v1;
         memcpy(&v1, &r, sizeof(v1));
         memset(&r, 0, sizeof(r));
@@ -193,23 +180,18 @@ static void load_saved_state(void) {
     len = sizeof(st);
     if (nvs_get_blob(h, NVS_KEY_SET, &st, &len) == ESP_OK && len >= 3 && len <= sizeof(st)) {
         board_set_backlight_pct(st.backlight_pct);
-        s_wifi_on = st.wifi_on;
-        s_ble_on = st.ble_on;
         s_seed_only = st.seed_only;
     }
     nvs_close(h);
 }
 
 static void save_settings(void) {
-    saved_settings_t st = { board_get_backlight_pct(), s_wifi_on, s_ble_on, s_seed_only };
+    saved_settings_t st = { .backlight_pct = board_get_backlight_pct(), .seed_only = s_seed_only };
     nvs_handle_t h;
     if (nvs_open(NVS_NS, NVS_READWRITE, &h) != ESP_OK) return;
     if (nvs_set_blob(h, NVS_KEY_SET, &st, sizeof(st)) == ESP_OK) nvs_commit(h);
     nvs_close(h);
 }
-
-// ---------------------------------------------------------------------------------------------
-// Small widget helpers
 
 static lv_obj_t *make_label(lv_obj_t *parent, const char *text, const lv_font_t *font, lv_color_t color) {
     lv_obj_t *l = lv_label_create(parent);
@@ -244,7 +226,6 @@ static lv_obj_t *make_ghost_btn(lv_obj_t *parent, const char *text, int32_t w, l
     return b;
 }
 
-// Full-screen dimmed backdrop; tapping it (outside the card on top) calls close_cb.
 static lv_obj_t *make_backdrop(lv_obj_t *screen, lv_event_cb_t close_cb) {
     lv_obj_t *b = lv_obj_create(screen);
     lv_obj_remove_style_all(b);
@@ -257,8 +238,8 @@ static lv_obj_t *make_backdrop(lv_obj_t *screen, lv_event_cb_t close_cb) {
     return b;
 }
 
-// Popup card. Clickable so taps on its empty areas are absorbed instead of falling through to
-// the backdrop's close handler (see ui_vertical_slider.c for the full explanation).
+// Clickable, so taps on its empty areas don't fall through
+// to the backdrop and close it (see ui_vertical_slider.c).
 static lv_obj_t *make_card(lv_obj_t *backdrop, int32_t w, int32_t h) {
     lv_obj_t *c = lv_obj_create(backdrop);
     lv_obj_set_size(c, w, h);
@@ -273,7 +254,6 @@ static lv_obj_t *make_card(lv_obj_t *backdrop, int32_t w, int32_t h) {
     return c;
 }
 
-// Floating close button for a card's top-right corner.
 static void make_close_btn(lv_obj_t *card, lv_event_cb_t cb) {
     lv_obj_t *b = lv_button_create(card);
     lv_obj_set_size(b, 40, 40);
@@ -322,9 +302,6 @@ static void style_slider(lv_obj_t *s) {
     lv_obj_set_ext_click_area(s, 16);
 }
 
-// ---------------------------------------------------------------------------------------------
-// State changes
-
 static void refresh_all_chip_styles(void) {
     for (uint8_t fx = 0; fx < UI_EFFECT_COUNT; fx++) {
         if (s_chips[fx]) ui_effect_chip_refresh(s_chips[fx], rig()->on[fx], s_selected_fx == fx);
@@ -360,7 +337,6 @@ void ui_main_on_chip_tapped(uint8_t fx_index) {
         select_fx(fx_index);
         return;
     }
-    // Already the open chip: second tap bypasses, third tap re-enables, and so on.
     rig_set_fx_on(fx_index, !rig()->on[fx_index], RIG_SRC_UI);
     refresh_all_chip_styles();
     ui_main_mark_dirty();
@@ -374,7 +350,6 @@ void ui_main_on_chip_reordered(lv_obj_t *rail) {
         lv_obj_t *c = lv_obj_get_child(rail, i);
         if (lv_obj_has_flag(c, UI_CHIP_FLAG)) chain[n++] = (uint8_t)(uintptr_t)lv_obj_get_user_data(c);
     }
-    // A drop at the chip's own slot is not a change.
     if (rig_set_chain(chain, n, RIG_SRC_UI)) ui_main_mark_dirty();
 }
 
@@ -390,7 +365,7 @@ void ui_main_on_knob_changed(uint8_t fx_index, uint8_t knob_index) {
     ui_main_mark_dirty();
 }
 
-// Loads a preset as one change: the Seed gets exactly one snapshot for it.
+// One change, so the Seed gets exactly one snapshot.
 static void apply_preset(const ui_preset_t *p) {
     rig_full_t full = { .r = { .chain_len = p->chain_len,
                                .master_volume = rig()->master_volume, .muted = rig()->muted } };
@@ -413,30 +388,10 @@ static void apply_preset(const ui_preset_t *p) {
     refresh_preset_names();
 }
 
-// ---------------------------------------------------------------------------------------------
-// Top bar: preset name + EDITED badge on the left; radio status and SAVE on the right.
-
 static void save_btn_cb(lv_event_t *e) {
     (void)e;
     save_rig();
     set_dirty(false);
-}
-
-static lv_obj_t *make_status(lv_obj_t *parent, const char *text, lv_obj_t **dot_out) {
-    lv_obj_t *r = make_row(parent, 6);
-    lv_obj_t *dot = lv_obj_create(r);
-    lv_obj_remove_style_all(dot);
-    lv_obj_set_size(dot, 7, 7);
-    lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
-    make_label(r, text, &lv_font_montserrat_12, UI_COLOR_TEXT_MUTED);
-    *dot_out = dot;
-    return r;
-}
-
-static void refresh_status_dots(void) {
-    lv_obj_set_style_bg_color(s_wifi_dot, s_wifi_on ? UI_COLOR_OK : UI_COLOR_OFF, 0);
-    lv_obj_set_style_bg_color(s_ble_dot, s_ble_on ? UI_COLOR_OK : UI_COLOR_OFF, 0);
 }
 
 static void build_top_bar(lv_obj_t *screen) {
@@ -466,12 +421,7 @@ static void build_top_bar(lv_obj_t *screen) {
     lv_obj_set_style_radius(s_edited_badge, 5, 0);
     lv_obj_add_flag(s_edited_badge, LV_OBJ_FLAG_HIDDEN);
 
-    lv_obj_t *right = make_row(bar, 20);
-    s_wifi_status = make_status(right, "Wi-Fi", &s_wifi_dot);
-    s_ble_status = make_status(right, "BLE", &s_ble_dot);
-    refresh_status_dots();
-
-    lv_obj_t *save_btn = lv_button_create(right);
+    lv_obj_t *save_btn = lv_button_create(bar);
     s_save_btn = save_btn;
     lv_obj_set_size(save_btn, 100, 38);
     lv_obj_set_style_bg_color(save_btn, UI_COLOR_ACCENT, 0);
@@ -480,9 +430,6 @@ static void build_top_bar(lv_obj_t *screen) {
     lv_obj_t *save_label = make_label(save_btn, "SAVE", NULL, UI_COLOR_ON_ACCENT);
     lv_obj_center(save_label);
 }
-
-// ---------------------------------------------------------------------------------------------
-// Chain rail: scrollable effects + "+" (add/remove catalog), then the pinned CAB.
 
 static void catalog_open_cb(lv_event_t *e);
 
@@ -547,9 +494,6 @@ static void build_chain_rail(lv_obj_t *screen) {
     rebuild_rail();
 }
 
-// ---------------------------------------------------------------------------------------------
-// Effect panel: title, model cards, knobs (+ CAB curve), and the IN/OUT meters on the right.
-
 static void update_cab_curve(void) {
     const ui_effect_def_t *def = &g_effects[FX_CAB];
     char cap[64];
@@ -560,11 +504,9 @@ static void update_cab_curve(void) {
     ui_ir_curve_update(model, g_knob_values[FX_CAB][0], g_knob_values[FX_CAB][1], def->color);
 }
 
-// Model cards. The AMP's list is the Seed's built-in amps plus SD amp profiles (amp_models.h);
-// every other effect's list is fixed in ui_effects_data.c.
-static uint32_t s_amp_cards_version;   // amp_models_version() the AMP cards were built from
+static uint32_t s_amp_cards_version;
 #define LIBRARY_CARD 0xFFFF                 // model card index of the "SD Library" card
-static lv_obj_t *s_lib_backdrop;           // SD Library popup, built in build_sd_library()
+static lv_obj_t *s_lib_backdrop;
 static uint32_t s_lib_version;
 static void lib_fill(void);
 
@@ -572,7 +514,7 @@ static int card_count(uint8_t fx) {
     return fx == FX_AMP ? amp_models_count() : g_effects[fx].model_count;
 }
 
-// The card that shows as selected, or -1 (an SD profile that isn't on the card).
+// -1 for an SD profile that isn't on the card.
 static int selected_card(uint8_t fx) {
     const rig_t *r = rig();
     if (fx == FX_AMP && r->amp_sd_hash) return amp_models_find_sd(r->amp_sd_hash);
@@ -605,29 +547,27 @@ static void model_card_cb(lv_event_t *e) {
     const ui_effect_def_t *def = &g_effects[fx];
     if (fx == FX_AMP) {
         amp_model_t am;
-        if (!amp_models_get(m, &am) || am.rejected) return; // a file that can't run: its card says why
+        if (!amp_models_get(m, &am) || am.rejected) return;
         if (am.builtin) {
-            // A built-in also loads its suggested knob positions, as the other effects' models do.
             const int8_t *values = m < def->model_count ? def->models[m].values : NULL;
             rig_set_model(fx, (uint8_t)m, values, RIG_SRC_UI);
         } else {
             rig_set_amp_sd(am.sd_hash, RIG_SRC_UI); // the link uploads it if the Seed lacks it
         }
     } else {
-        // The model and the knob values it brings go to the Seed as one change.
         rig_set_model(fx, (uint8_t)m, def->models[m].values, RIG_SRC_UI);
     }
 
-    // Restyle in place rather than rebuild_panel(): that would delete the card whose CLICKED
-    // event is still being dispatched.
+    // Not rebuild_panel(): that would delete the card
+    // whose CLICKED event is still being dispatched.
     restyle_model_cards(fx);
-    if (fx == FX_AMP) rebuild_knobs(); // another amp has other controls (the clicked card isn't in this row)
+    if (fx == FX_AMP) rebuild_knobs(); // safe: the clicked card isn't in this row
     else for (uint8_t k = 0; k < def->knob_count; k++) ui_knob_set_value(lv_obj_get_child(s_knob_row, k), g_knob_values[fx][k]);
     if (fx == FX_CAB) update_cab_curve();
     ui_main_mark_dirty();
 }
 
-#define MODEL_CARD_H 72 // name + two description lines; every card in the row is this tall
+#define MODEL_CARD_H 72
 
 static void add_card_in(lv_obj_t *row, lv_event_cb_t cb, int index, const char *title, const char *desc, bool sel,
                         lv_color_t color, bool disabled) {
@@ -654,7 +594,7 @@ static void add_card_in(lv_obj_t *row, lv_event_cb_t cb, int index, const char *
     lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
     lv_obj_t *d = make_label(card, desc, &lv_font_montserrat_12, disabled ? UI_COLOR_WARN : UI_COLOR_TEXT_MUTED);
     lv_obj_set_size(d, LV_PCT(100), 2 * lv_font_get_line_height(&lv_font_montserrat_12));
-    lv_label_set_long_mode(d, LV_LABEL_LONG_DOT); // at most two lines, then "..."
+    lv_label_set_long_mode(d, LV_LABEL_LONG_DOT);
 }
 
 static void add_model_card(int index, const char *title, const char *desc, bool sel, lv_color_t color, bool disabled) {
@@ -680,8 +620,6 @@ static void build_model_cards(const ui_effect_def_t *def) {
     fill_amp_cards(s_model_row, model_card_cb);
 }
 
-// AMP: the Seed's built-in amps, the selected SD profile (if any), then the SD Library card,
-// which lists everything on the card at full width.
 static void fill_amp_cards(lv_obj_t *row, lv_event_cb_t cb) {
     const lv_color_t color = g_effects[FX_AMP].color;
     const int sel = selected_card(FX_AMP);
@@ -700,8 +638,7 @@ static void fill_amp_cards(lv_obj_t *row, lv_event_cb_t cb) {
     if (row == s_model_row) s_amp_cards_version = amp_models_version();
 }
 
-// One line under the AMP cards saying what the Seed is actually running. Only real link data:
-// no link means "not connected", never a guess.
+// Only real link data: no link means "not connected", never a guess.
 static void amp_status_text(char *buf, size_t len) {
     seed_link_stats_t s;
     seed_link_get_stats(&s);
@@ -742,7 +679,6 @@ static void amp_status_text(char *buf, size_t len) {
     snprintf(buf, len, running ? "Running on the Seed%s." : "Switching model on the Seed%s...", mock);
 }
 
-// The Seed's amp state, then the SD card's, on two lines.
 static void amp_status_full(char *text, size_t len) {
     amp_status_text(text, 100);
     nam_store_status_t sd;
@@ -758,8 +694,6 @@ static void refresh_amp_status(void) {
     if (strcmp(lv_label_get_text(s_amp_status), text) != 0) lv_label_set_text(s_amp_status, text);
 }
 
-// The knob row. The AMP's knobs are the selected amp's real controls, so its row is rebuilt
-// (labels and all) whenever the amp changes.
 static void rebuild_knobs(void) {
     const ui_effect_def_t *def = &g_effects[s_selected_fx];
     lv_obj_clean(s_knob_row);
@@ -797,8 +731,7 @@ static void rebuild_panel(void) {
     }
 }
 
-// Level meters show SEED3 peaks only; with no link (or no recent METERS) they stay empty, and
-// levels simulated by the mock Seed are tagged MOCK. Never invented levels.
+// Only real readings: empty with no link or no recent METERS, and tagged MOCK when simulated.
 #define METER_H 180
 static int32_t meter_px(float dbfs) {
     if (dbfs <= -60.0f) return 0;
@@ -808,7 +741,6 @@ static int32_t meter_px(float dbfs) {
 
 static void meter_timer_cb(lv_timer_t *t) {
     (void)t;
-    // The Tuner button: only with a Seed that runs the tuner, in both the full UI and Seed-only.
     seed_link_tuner_t tuner;
     seed_link_get_tuner(&tuner);
     if (s_tuner_btn && lv_obj_has_flag(s_tuner_btn, LV_OBJ_FLAG_HIDDEN) == tuner.supported) {
@@ -925,7 +857,6 @@ static void build_fx_panel(lv_obj_t *screen) {
     s_curve_caption = make_label(s_curve_col, "", &lv_font_montserrat_12, UI_COLOR_TEXT_MUTED);
     ui_ir_curve_create(s_curve_col, 340, 150);
 
-    // IN / OUT meters
     lv_obj_t *meters = lv_obj_create(panel);
     lv_obj_remove_style_all(meters);
     lv_obj_set_size(meters, 64, LV_PCT(100));
@@ -949,9 +880,6 @@ static void build_fx_panel(lv_obj_t *screen) {
     rebuild_panel();
 }
 
-// ---------------------------------------------------------------------------------------------
-// Bottom bar: Presets, Settings, master volume, mute.
-
 static void presets_btn_cb(lv_event_t *e) { (void)e; lv_obj_clear_flag(s_drawer_backdrop, LV_OBJ_FLAG_HIDDEN); }
 static void settings_btn_cb(lv_event_t *e) { (void)e; lv_obj_clear_flag(s_settings_backdrop, LV_OBJ_FLAG_HIDDEN); }
 static void tuner_btn_cb(lv_event_t *e) { (void)e; ui_tuner_open(); }
@@ -974,7 +902,6 @@ static void master_slider_cb(lv_event_t *e) {
 
 static void mute_btn_cb(lv_event_t *e) {
     (void)e;
-    // Mute leaves the master volume untouched, so un-muting restores the same level.
     const bool muted = !rig()->muted;
     rig_set_muted(muted, RIG_SRC_UI);
     lv_slider_set_value(s_master_slider, muted ? 0 : rig()->master_volume, LV_ANIM_ON);
@@ -1020,9 +947,6 @@ static void build_bottom_bar(lv_obj_t *screen) {
     refresh_master();
 }
 
-// ---------------------------------------------------------------------------------------------
-// Settings card
-
 static void close_settings_cb(lv_event_t *e) {
     (void)e;
     lv_obj_add_flag(s_settings_backdrop, LV_OBJ_FLAG_HIDDEN);
@@ -1033,22 +957,6 @@ static void backlight_slider_cb(lv_event_t *e) {
     (void)e;
     board_set_backlight_pct((uint8_t)lv_slider_get_value(s_backlight_slider));
     lv_label_set_text_fmt(s_backlight_value, "%u%%", board_get_backlight_pct());
-}
-
-static void wifi_switch_cb(lv_event_t *e) {
-    (void)e;
-    s_wifi_on = !s_wifi_on;
-    set_switch(s_wifi_switch, s_wifi_knob, s_wifi_on);
-    refresh_status_dots();
-    // TODO: actually enable/disable the Wi-Fi radio.
-}
-
-static void ble_switch_cb(lv_event_t *e) {
-    (void)e;
-    s_ble_on = !s_ble_on;
-    set_switch(s_ble_switch, s_ble_knob, s_ble_on);
-    refresh_status_dots();
-    // TODO: actually enable/disable the BLE stack.
 }
 
 static lv_obj_t *make_setting_row(lv_obj_t *card, const char *text) {
@@ -1093,11 +1001,6 @@ static void build_settings_overlay(lv_obj_t *screen) {
     lv_obj_set_width(s_backlight_value, 44);
     lv_label_set_text_fmt(s_backlight_value, "%u%%", board_get_backlight_pct());
 
-    s_wifi_row = make_setting_row(card, "Wi-Fi");
-    s_wifi_switch = make_pill_switch(s_wifi_row, s_wifi_on, wifi_switch_cb, &s_wifi_knob);
-    s_ble_row = make_setting_row(card, "Bluetooth");
-    s_ble_switch = make_pill_switch(s_ble_row, s_ble_on, ble_switch_cb, &s_ble_knob);
-
     lv_obj_t *seed_row = make_setting_row(card, "Seed controls only");
     s_seed_only_switch = make_pill_switch(seed_row, s_seed_only, seed_only_switch_cb, &s_seed_only_knob);
     lv_obj_t *hint = make_label(card, "Show only what the Seed runs today: amp model, amp on/off, master and mute. "
@@ -1107,9 +1010,6 @@ static void build_settings_overlay(lv_obj_t *screen) {
     lv_label_set_long_mode(hint, LV_LABEL_LONG_WRAP);
     lv_obj_set_height(card, LV_SIZE_CONTENT);
 }
-
-// ---------------------------------------------------------------------------------------------
-// Presets drawer (left), with the developer Test Mode entry at the bottom.
 
 static void close_drawer_cb(lv_event_t *e) {
     (void)e;
@@ -1215,9 +1115,6 @@ static void build_presets_drawer(lv_obj_t *screen) {
     lv_obj_align(test_sub, LV_ALIGN_RIGHT_MID, -4, 0);
 }
 
-// ---------------------------------------------------------------------------------------------
-// Add / remove effects catalog
-
 static void refresh_catalog(void) {
     for (int fx = 0; fx < UI_CHAIN_MAX; fx++) {
         const bool in = s_chips[fx] != NULL;
@@ -1248,7 +1145,7 @@ static void catalog_toggle_cb(lv_event_t *e) {
     for (int i = 0; i < len; i++) if (chain[i] == fx) idx = i;
 
     if (idx >= 0) {
-        if (len <= 1) return; // keep at least one effect in the chain
+        if (len <= 1) return;
         memmove(&chain[idx], &chain[idx + 1], (size_t)(len - idx - 1));
         len--;
         rig_set_fx_on(fx, false, RIG_SRC_UI);
@@ -1264,12 +1161,6 @@ static void catalog_toggle_cb(lv_event_t *e) {
     ui_main_mark_dirty();
 }
 
-
-// ---------------------------------------------------------------------------------------------
-// SD Library: every amp profile on the card, full width, with its status. The AMP card row only
-// holds the built-in amps, the active SD profile and the card that opens this.
-
-
 static lv_obj_t *s_lib_backdrop, *s_lib_list, *s_lib_note;
 static uint32_t s_lib_version;
 
@@ -1281,15 +1172,15 @@ static void lib_close_cb(lv_event_t *e) {
 static void lib_row_cb(lv_event_t *e) {
     const int index = (int)(uintptr_t)lv_event_get_user_data(e);
     amp_model_t am;
-    if (!amp_models_get(index, &am) || am.rejected) return; // its row says why
-    rig_set_amp_sd(am.sd_hash, RIG_SRC_UI); // the link uploads it if the Seed lacks it
+    if (!amp_models_get(index, &am) || am.rejected) return;
+    rig_set_amp_sd(am.sd_hash, RIG_SRC_UI);
     ui_main_mark_dirty();
     lv_obj_add_flag(s_lib_backdrop, LV_OBJ_FLAG_HIDDEN);
     // Rebuilding the AMP cards here is safe: the clicked row belongs to the popup, not the row.
     if (s_seed_only) seed_page_build_cards();
     else if (s_selected_fx == FX_AMP) {
         build_model_cards(&g_effects[FX_AMP]);
-        rebuild_knobs(); // an SD profile's knobs are the generic GAIN .. LEVEL
+        rebuild_knobs();
     }
     refresh_amp_status();
 }
@@ -1438,17 +1329,15 @@ static void build_catalog(lv_obj_t *screen) {
     lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
 }
 
-// ---------------------------------------------------------------------------------------------
-// Seed controls page ("Seed controls only" in Settings). Only controls the Seed acts on today
-// (amp model, amp on/bypass; master and mute stay in the bottom bar) and only real readings:
-// no link, no STATUS or no METERS show "-", and a mock Seed is labelled MOCK.
+// Only controls the Seed acts on today, and only real
+// readings: "-" without them, MOCK from a mock Seed.
 
 static lv_obj_t *s_seed_page, *s_seed_cards, *s_seed_amp_status, *s_seed_amp_sw, *s_seed_amp_knob;
 static lv_obj_t *s_seed_link_dot, *s_seed_link, *s_seed_dsp, *s_seed_mock;
 static lv_obj_t *s_seed_meter_in, *s_seed_meter_out, *s_seed_in_db, *s_seed_out_db;
 static uint32_t s_seed_cards_version;
-static int s_seed_amp_shown = -1;   // amp on/off the switch shows, -1 = not drawn yet
-static int s_seed_link_shown = -1;  // link dot colour shown: 0 none, 1 Seed, 2 mock; -1 = not drawn
+static int s_seed_amp_shown = -1;   // -1 = not drawn yet
+static int s_seed_link_shown = -1;  // 0 none, 1 Seed, 2 mock; -1 = not drawn yet
 
 // These only touch the widget when something changes: LVGL redraws on every set, even to the
 // same value, and the page refreshes 20 times a second.
@@ -1474,9 +1363,9 @@ static void seed_card_cb(lv_event_t *e) {
         const ui_effect_def_t *def = &g_effects[FX_AMP];
         rig_set_model(FX_AMP, (uint8_t)m, m < def->model_count ? def->models[m].values : NULL, RIG_SRC_UI);
     } else {
-        rig_set_amp_sd(am.sd_hash, RIG_SRC_UI); // the link uploads it if the Seed lacks it
+        rig_set_amp_sd(am.sd_hash, RIG_SRC_UI);
     }
-    // Restyle in place: rebuilding would delete the card whose CLICKED event is being dispatched.
+    // Rebuilding would delete the card whose CLICKED event is being dispatched.
     restyle_cards_in(s_seed_cards, FX_AMP);
     ui_main_mark_dirty();
 }
@@ -1548,7 +1437,6 @@ static void seed_page_refresh(void) {
 // Built only while the mode is on: small LVGL allocations land in internal RAM (64-byte
 // threshold), the board's scarcest resource, so the page costs nothing when it isn't used.
 static void build_seed_page(lv_obj_t *screen) {
-    // Fills the space of the chain rail and effect panel, between the top and bottom bars.
     s_seed_page = lv_obj_create(screen);
     lv_obj_remove_style_all(s_seed_page);
     lv_obj_set_size(s_seed_page, LV_PCT(100), 458);
@@ -1558,7 +1446,6 @@ static void build_seed_page(lv_obj_t *screen) {
     lv_obj_set_flex_flow(s_seed_page, LV_FLEX_FLOW_ROW);
     lv_obj_clear_flag(s_seed_page, LV_OBJ_FLAG_SCROLLABLE);
 
-    // Left: the amp.
     lv_obj_t *main = lv_obj_create(s_seed_page);
     lv_obj_remove_style_all(main);
     lv_obj_set_height(main, LV_PCT(100));
@@ -1615,7 +1502,6 @@ static void build_seed_page(lv_obj_t *screen) {
     lv_obj_set_flex_grow(note, 1);
     lv_label_set_long_mode(note, LV_LABEL_LONG_WRAP);
 
-    // Right: what the Seed reports.
     lv_obj_t *side = lv_obj_create(s_seed_page);
     lv_obj_remove_style_all(side);
     lv_obj_set_size(side, 210, LV_PCT(100));
@@ -1654,21 +1540,15 @@ static void build_seed_page(lv_obj_t *screen) {
     lv_obj_add_flag(s_seed_mock, LV_OBJ_FLAG_HIDDEN);
 }
 
-// Shows the Seed controls page or the full UI, per s_seed_only. Whichever is hidden gives back
-// its widgets: the page is deleted, or the rail's chips and the panel's cards and knobs are.
+// Whichever is hidden gives back its widgets.
 static void apply_seed_only(void) {
     const bool on = s_seed_only;
     set_hidden(s_rail_band, on);
     set_hidden(s_fx_panel, on);
-    // Presets mostly set effects the Seed doesn't run; the radios aren't wired up yet. The preset
-    // name, EDITED badge and SAVE go with them: nothing in this mode can load a saved preset.
+    // Presets mostly set effects the Seed doesn't run, and nothing in this mode can load a saved one.
     set_hidden(s_presets_btn, on);
     set_hidden(s_preset_group, on);
     set_hidden(s_save_btn, on);
-    set_hidden(s_wifi_status, on);
-    set_hidden(s_ble_status, on);
-    set_hidden(s_wifi_row, on);
-    set_hidden(s_ble_row, on);
     set_switch(s_seed_only_switch, s_seed_only_knob, on);
     seed_link_set_effects_hidden(on); // the page shows no effects, so the Seed plays none
     if (on) {
@@ -1678,7 +1558,7 @@ static void apply_seed_only(void) {
         lv_obj_clean(s_knob_row);
         if (!s_seed_page) {
             build_seed_page(s_screen);
-            // Created after the popups (Settings, Test Mode, slider ...): move it under them.
+            // Created after the popups, so move it under them.
             lv_obj_move_to_index(s_seed_page, lv_obj_get_index(s_fx_panel) + 1);
         }
         seed_page_build_cards();
@@ -1688,22 +1568,18 @@ static void apply_seed_only(void) {
     } else {
         if (s_seed_page) lv_obj_delete(s_seed_page);
         s_seed_page = NULL;
-        // The amp may have changed on the page; rebuild what the full UI shows.
+        // The amp may have changed on the page.
         rebuild_rail();
         rebuild_panel();
     }
     ESP_LOGI(TAG, "%s", on ? "Seed controls only" : "full UI");
 }
 
-// ---------------------------------------------------------------------------------------------
-// Following changes made elsewhere (physical knobs, SD loader)
-
 uint8_t ui_main_selected_fx(void) { return s_selected_fx; }
 
-// rig_state calls this from the knob (or SD) task after a change. It only records what changed:
-// touching LVGL from another task would mean taking the LVGL lock up to 50 times a second, which
-// starves the diag watchdog's lock probe (it then wrongly restarts the RGB scan-out). The LVGL
-// task applies the changes from meter_timer_cb instead.
+// Called from the knob or SD task. It only records what changed: touching LVGL here would mean
+// taking the LVGL lock up to 50 times a second, which starves the diag watchdog's lock probe (it
+// then wrongly restarts the RGB scan-out). meter_timer_cb applies the changes.
 static uint32_t s_external_dirty;
 
 static void on_rig_external(uint32_t dirty, rig_src_t src) {
@@ -1731,21 +1607,18 @@ static void apply_external_changes(void) {
     if (dirty & RIG_DIRTY_FX) {
         refresh_all_chip_styles();
         restyle_model_cards(s_selected_fx);
-        if (s_selected_fx == FX_AMP && !s_seed_only) rebuild_knobs(); // the amp may have changed
+        if (s_selected_fx == FX_AMP && !s_seed_only) rebuild_knobs();
     }
-    if ((dirty & RIG_DIRTY_CHAIN) && !s_seed_only) rebuild_rail(); // rebuilt when the page closes
+    if ((dirty & RIG_DIRTY_CHAIN) && !s_seed_only) rebuild_rail();
     // Master volume doesn't mark the rig EDITED on the touch path either.
     if (dirty & (RIG_DIRTY_PARAMS | RIG_DIRTY_FX | RIG_DIRTY_CHAIN)) ui_main_mark_dirty();
 }
-
-// ---------------------------------------------------------------------------------------------
-// Theme + init
 
 static lv_style_t s_text_style;
 
 static void app_theme_apply_cb(lv_theme_t *th, lv_obj_t *obj) {
     (void)th;
-    // Labels are skipped so they keep inheriting the text colour of their container.
+    // Labels keep inheriting their container's text colour.
     if (!lv_obj_check_type(obj, &lv_label_class)) lv_obj_add_style(obj, &s_text_style, 0);
 }
 
@@ -1760,7 +1633,7 @@ static void init_theme(void) {
     lv_style_init(&s_text_style);
     lv_style_set_text_color(&s_text_style, UI_COLOR_TEXT);
 
-    lv_theme_t *app = lv_theme_create(); // lives for the life of the display
+    lv_theme_t *app = lv_theme_create();
     lv_theme_copy(app, base);
     lv_theme_set_parent(app, base);
     lv_theme_set_apply_cb(app, app_theme_apply_cb);
