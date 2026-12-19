@@ -93,6 +93,7 @@ compiledb: model ## Generate compile_commands.json for clangd.
 	@command -v arm-none-eabi-g++ >/dev/null || { echo 'Missing ARM compiler; run make install.'; exit 1; }
 	@test -f libs/libDaisy/core/Makefile || { echo 'Run make install first.'; exit 1; }
 	compiledb -n -f make -B -f make/firmware.mk compile-objects GCC_PATH="$$(dirname "$$(command -v arm-none-eabi-g++)")"
+	cd libs/libDaisy && compiledb -n -o ../../compile_commands.json make -B OPT=-Os GCC_PATH="$$(dirname "$$(command -v arm-none-eabi-g++)")"
 
 FORMAT_SOURCES = find src tests -type f \( -name '*.c' -o -name '*.cpp' -o -name '*.h' -o -name '*.hpp' \)
 # CI installs this clang-format from PyPI (clang-format-version). Other versions can wrap lines
