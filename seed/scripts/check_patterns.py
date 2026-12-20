@@ -49,7 +49,7 @@ RULES = {
         MAIN,
         re.compile(r"\bStopAudio\s*\("),
         "Only the audio callback feeds the watchdog, so stopping audio resets the board. "
-        "Use PauseProcessing in main.cpp.",
+        "Use audio_engine::Pause.",
     ),
     "fast-math": (
         BUILD,

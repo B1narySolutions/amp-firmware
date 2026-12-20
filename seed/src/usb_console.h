@@ -2,7 +2,6 @@
 
 #include "daisy_seed.h"
 #include "effects.h"
-#include <atomic>
 #include <cstdint>
 
 // Call everything from the main loop, where the handlers run too.
@@ -12,7 +11,9 @@ struct Handlers {
     void (*select_amp)(uint32_t command);
     void (*toggle_cabinet)();
     void (*pause_processing)();
-    std::atomic<float> *master_target;
+    // A linear gain in [0, 1].
+    float (*master_gain)();
+    void (*set_master_gain)(float gain);
     fx::Rig *rig;
 };
 

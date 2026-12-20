@@ -13,7 +13,8 @@ process each 48-sample block at 48 kHz. Run everything from `seed/`.
 
 Headers say which thread may call what, where it matters.
 
-- `src/main.cpp`: hardware setup, the audio callback, and the main loop that applies every request.
+- `src/main.cpp`: startup, and the main loop that applies every request.
+- `src/audio_engine.h`: the audio callback, pausing it to change the model, and the board's outputs.
 - `src/usb_console.h`: USB serial bench commands. `src/diagnostics.h`: callback timing, allocation
   guard, and 1 Hz status / profile reporting.
 - `src/link/`: the touchscreen's messages. `src/board/`: the rev 2 audio board.

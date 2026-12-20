@@ -1,5 +1,5 @@
 TARGET = passthrough
-CPP_SOURCES = src/main.cpp src/usb_console.cpp src/diagnostics.cpp src/link/touchscreen_link.cpp src/link/link_uart.cpp src/audio/nam_processor.cpp src/audio/nam_audio.cpp src/audio/cab_filter.cpp src/audio/output_controls.cpp src/models/amp_models.cpp src/models/a2_lite.cpp
+CPP_SOURCES = src/main.cpp src/audio_engine.cpp src/usb_console.cpp src/diagnostics.cpp src/link/touchscreen_link.cpp src/link/link_uart.cpp src/audio/nam_processor.cpp src/audio/nam_audio.cpp src/audio/cab_filter.cpp src/audio/output_controls.cpp src/models/amp_models.cpp src/models/a2_lite.cpp
 C_INCLUDES = -Isrc -Ibuild/generated
 CPP_STANDARD = -std=gnu++20
 OPT = -O3

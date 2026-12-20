@@ -3,6 +3,7 @@
 #include "diagnostics.h"
 #include "seed_link_proto.h"
 #include <algorithm>
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 
@@ -60,12 +61,12 @@ static void ApplyVolumeKeys() {
         return;
 
     // 10^(3/20). A muted touchscreen stays muted.
-    float gain = handlers.master_target->load(std::memory_order_relaxed);
+    float gain = handlers.master_gain();
     for (int32_t i = 0; i < std::abs(steps); ++i)
         gain = steps > 0 ? gain * 1.412538f : gain / 1.412538f;
     if (gain > 0.0f)
         gain = std::clamp(gain, 0.001f, 1.0f);
-    handlers.master_target->store(gain, std::memory_order_relaxed);
+    handlers.set_master_gain(gain);
     daisy::DaisySeed::PrintLine(">>> volume %lu%%", static_cast<unsigned long>(gain * 100.0f + 0.5f));
 }
 
