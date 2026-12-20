@@ -5,6 +5,7 @@ TEST_BIN = build/tests/nam_processor_test
 CAB_TEST_BIN = build/tests/cab_filter_test
 CONTROLS_TEST_BIN = build/tests/output_controls_test
 BOARD_TEST_BIN = build/tests/board_test
+SELECTION_TEST_BIN = build/tests/amp_selection_test
 SOURCES = tests/nam_processor_test.cpp src/audio/nam_processor.cpp
 include make/warnings.mk
 FLAGS = -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer $(WARNINGS)
@@ -22,22 +23,24 @@ MISSING_MODELS = $(filter-out $(wildcard $(A2_MODELS)),$(A2_MODELS))
 
 .PHONY: test
 ifeq ($(MISSING_MODELS),)
-test: $(TEST_BIN) $(CAB_TEST_BIN) $(CONTROLS_TEST_BIN) $(BOARD_TEST_BIN) build/tests/nam_audio_test $(DIGEST_TEST_BIN) test-a2
+test: $(TEST_BIN) $(CAB_TEST_BIN) $(CONTROLS_TEST_BIN) $(BOARD_TEST_BIN) $(SELECTION_TEST_BIN) build/tests/nam_audio_test $(DIGEST_TEST_BIN) test-a2
 	./$(TEST_BIN)
 	./$(CAB_TEST_BIN)
 	./$(CONTROLS_TEST_BIN)
 	./$(BOARD_TEST_BIN)
+	./$(SELECTION_TEST_BIN)
 	./build/tests/nam_audio_test $(A2_REFERENCES)
 	./$(DIGEST_TEST_BIN) $(ENGINE_DIGESTS)
 	python3 -B tests/test_convert_a2.py
 	python3 -B tests/test_check_patterns.py
 	python3 -B tests/test_shared_lists.py
 else
-test: $(TEST_BIN) $(CAB_TEST_BIN) $(CONTROLS_TEST_BIN) $(BOARD_TEST_BIN)
+test: $(TEST_BIN) $(CAB_TEST_BIN) $(CONTROLS_TEST_BIN) $(BOARD_TEST_BIN) $(SELECTION_TEST_BIN)
 	./$(TEST_BIN)
 	./$(CAB_TEST_BIN)
 	./$(CONTROLS_TEST_BIN)
 	./$(BOARD_TEST_BIN)
+	./$(SELECTION_TEST_BIN)
 	python3 -B tests/test_check_patterns.py
 	python3 -B tests/test_shared_lists.py
 	@echo 'Skipped the A2-Lite, engine digest and converter tests; missing $(MISSING_MODELS).' >&2
@@ -59,6 +62,10 @@ $(CONTROLS_TEST_BIN): tests/output_controls_test.cpp tests/audio_stimulus.h test
 $(BOARD_TEST_BIN): tests/board_test.cpp tests/allocation_guard.h src/board/supply_gate.h src/board/debounce.h src/board/output_stage.h src/audio/audio_format.h tests/Makefile
 	@mkdir -p $(@D)
 	$(CXX) $(FLAGS) $(INCLUDES) tests/board_test.cpp -o $@
+
+$(SELECTION_TEST_BIN): tests/amp_selection_test.cpp src/amp_selection.cpp src/amp_selection.h src/models/amp_models.h src/models/amp_model.h tests/Makefile
+	@mkdir -p $(@D)
+	$(CXX) $(FLAGS) $(INCLUDES) tests/amp_selection_test.cpp src/amp_selection.cpp -o $@
 
 $(DIGEST_TEST_BIN): tests/engine_digest_test.cpp $(AUDIO_PATH_SOURCES) $(wildcard src/audio/*.h src/models/*.h) $(A2_HEADER) tests/Makefile
 	@mkdir -p $(@D)

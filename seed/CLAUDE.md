@@ -15,6 +15,7 @@ Headers say which thread may call what, where it matters.
 
 - `src/main.cpp`: startup, and the main loop that applies every request.
 - `src/audio_engine.h`: the audio callback, pausing it to change the model, and the board's outputs.
+- `src/amp_selection.h`: which amp, uploaded profile or bypass runs, and when to load it.
 - `src/usb_console.h`: USB serial bench commands. `src/diagnostics.h`: callback timing, allocation
   guard, and 1 Hz status / profile reporting.
 - `src/link/`: the touchscreen's messages. `src/board/`: the rev 2 audio board.
