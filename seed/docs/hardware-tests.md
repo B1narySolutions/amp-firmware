@@ -1,30 +1,36 @@
 # Hardware tests
 
-`make hwtest` measures the board's audio chain with a single cable and no
-other equipment. It writes a report with pass/fail checks, plots and the raw
-recordings.
-
-> **Still for the rev 1 audio board.** On rev 2 the line out is J5, the knob
-> checks read `5V_SENSE` and `HP_DETECT`, and the test firmware plays without
-> checking that +5V is up, which can damage the headphone amp. So the command
-> refuses to run without `BOARD=rev1`.
+`make hwtest` measures the rev 2 audio board's audio chain with a single cable
+and no other equipment. It writes a report with pass/fail checks, plots and the
+raw recordings. For a rev 1 board, use the version at the tag `audio-board-rev1`.
 
 ## Setup
 
-1. Connect the Seed3 over USB, running any firmware from this repository.
-2. Plug a mono (TS) cable from the **line out (J2)** into the **guitar input
-   (J1)**. Leave the headphone jack empty, because headphones mute the line
-   out.
-3. Run:
+1. **Disconnect the speaker and don't wear headphones.** The test plays at full
+   scale. At the end the main firmware runs with its output still cabled to its
+   input, which can howl.
+2. Power the board through J6 with 5 V, and connect the Seed3 over USB, running
+   any firmware from this repository.
+3. Fit one loopback cable. Start with J5 to J1.
+
+   | Cable | Tests | Wiring | Expected loop gain |
+   | --- | --- | --- | --- |
+   | J5 to J1 | Speaker send, guitar input | LINE+ to the plug's tip, LINE− to its sleeve; J4 empty | About −3 dB |
+   | J4 to J1 | Headphone amp, guitar input | J4's tip to J1's tip, sleeve to sleeve, J4's ring unconnected | About −7 dB, inverted |
+   | J4 to J2 | Headphone amp, AUX input | A stereo 3.5 mm cable | About −29 dB, inverted |
+
+   The gains are calculated from the schematic, not measured.
+4. Run:
 
    ```sh
-   make hwtest BOARD=rev1 LABEL=rev1-board1 NOTES="bench supply, laptop on battery"
+   make hwtest LABEL=rev2-board1 NOTES="J5 to J1, bench supply, laptop on battery"
    ```
 
-That's all. The run takes about two minutes:
+The run takes about two minutes:
 
 1. It builds and flashes the test firmware (`src/hwtest/`).
-2. It runs the measurements (see "What it measures").
+2. It works out which cable is fitted and runs the measurements (see "What it
+   measures").
 3. It flashes the main firmware back and checks it through its serial keys:
    each amp's callback timing, then 30 model switches.
 4. It prints a pass/fail summary and writes the results to
@@ -33,12 +39,19 @@ That's all. The run takes about two minutes:
 The board is left running the main firmware. The command exits non-zero if
 any check fails.
 
-Never loop the speaker output into an input. It is bridged and swings about
-10 Vrms.
+Never loop the power board's speaker output into an input. It is bridged and
+swings about 10 Vrms.
+
+**Without 5 V on J6** the test firmware stays silent and the suite stops with
+`+5V is low`. USB powers the Daisy but not the headphone amp (U2), whose inputs
+are then rated for only ±0.3 V, while full scale is about ±1.4 V. The board's
+resistors limit the current to about 0.07 mA, so damage is unlikely, but the
+MAX9722A datasheet gives no current that is safe. With 5 V present the test
+signal is within U2's ratings.
 
 **Without the cable**, the suite finds no loopback. It then measures only the
-input on its own (the jack's switch shorts the input to ground) and the knobs,
-and skips the rest. Running once with the cable and once without separates
+input on its own (J1's switch shorts it to ground) and the board signals, and
+skips the rest. Running once with the cable and once without separates
 the input's noise from the whole chain's.
 
 | Option | Effect |
@@ -73,11 +86,13 @@ windowing errors.
 | Linearity | 1 kHz stepped from −60 to 0 dBFS | Gain and THD+N at each level, plus where compression and clipping begin |
 | Sweep | 10 Hz–23 kHz log sweep | Frequency response and its −3 dB corners, **round-trip latency**, and polarity |
 | Continuity | 12 s tone with the CPU 80 % busy | Dropped or repeated blocks, which show up as bursts in the residual |
-| Knobs | 1000 raw ADC readings of each pot | Noise as a percentage of travel. The main firmware reports moves of 2 % or more |
+| Board signals | `5V_SENSE` and `HP_DETECT` read for 1 s | The +5V level and its noise, and whether headphone detect is steady and agrees with the cable: in for J4, out for J5 |
 | Main firmware | Serial keys `0`–`5` | Average and peak callback time and overruns per amp, plus failures across 30 model switches |
 
 The limits are in `hwtest/limits.json`. They are provisional, because the
 project spec sets no audio numbers. Set them from the first boards measured.
+Into J2 the signal arrives about 26 dB lower than from J5 to J1, so the SNR,
+dynamic range and THD+N limits are looser there (`into_aux`).
 
 ## Results
 
@@ -99,7 +114,10 @@ host controls over USB serial. The protocol is described at the top of
 
 1. The host uploads a stimulus into SDRAM.
 2. The firmware plays it on both outputs while recording both inputs in the
-   same audio callbacks.
+   same audio callbacks. It checks `5V_SENSE` every block, and goes silent and
+   stops if +5V falls below 4.4 V. The speaker amp stays muted throughout.
+   If the audio callback stops, the watchdog resets the board, as in the main
+   firmware.
 3. The firmware sends the recording back, checked with a CRC.
 
 All signal generation and analysis is in Python (`hwtest/analysis.py`), so a
