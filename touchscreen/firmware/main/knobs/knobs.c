@@ -117,7 +117,7 @@ static void pot_poll(void) {
 }
 #endif
 
-// Register definitions follow Adafruit's seesaw driver. Product 5880's raw direction is inverted.
+// Register definitions follow Adafruit's seesaw driver.
 #if CONFIG_KNOBS_ENCODERS
 #define SS_STATUS_BASE 0x00
 #define SS_STATUS_HW_ID 0x01
@@ -259,7 +259,7 @@ static void knobs_task(void *arg) {
                 e->attempted = true;
                 e->last_probe_ms = now;
                 if (!encoder_connect(e, bus) && first)
-                    ESP_LOGW(TAG, "encoder missing at 0x%02X; parameter board needs A0 closed for 0x37",
+                    ESP_LOGW(TAG, "encoder missing at 0x%02X; master board needs A0 closed for 0x37",
                              e->addr);
             }
             if (e->present) {

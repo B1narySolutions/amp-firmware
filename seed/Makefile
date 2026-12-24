@@ -52,23 +52,17 @@ $(HWTEST_VENV_STAMP): hwtest/requirements.txt
 	.venv/bin/python -m pip install --quiet -r hwtest/requirements.txt
 	@touch $@
 
-# The test firmware is for the rev 1 audio board. It plays without checking that +5V is up, which on
-# a rev 2 board powered from USB drives the unpowered headphone amp past its rating.
-REQUIRE_REV1 = @test "$(BOARD)" = rev1 || { echo 'The hardware tests are only for the rev 1 audio board and can damage a rev 2. Add BOARD=rev1 if that is what is connected.' >&2; exit 1; }
-
 hwtest-build:
 	@command -v arm-none-eabi-g++ >/dev/null || { echo 'Missing ARM compiler; run make install.'; exit 1; }
 	@test -f libs/libDaisy/core/Makefile || { echo 'Run make install first.'; exit 1; }
 	$(MAKE) -C libs/libDaisy -j$(JOBS) OPT=-Os
 	$(MAKE) -f make/hwtest.mk all
 
-hwtest-upload: hwtest-build ## Flash only the hardware test firmware (BOARD=rev1).
-	$(REQUIRE_REV1)
+hwtest-upload: hwtest-build ## Flash only the hardware test firmware.
 	@command -v dfu-util >/dev/null || { echo 'Run make install first.'; exit 1; }
 	SEED_PORT="$(PORT)" bash scripts/flash_boot.sh build/hwtest-fw/hwtest.bin
 
-hwtest: $(HWTEST_VENV_STAMP) ## Measure a rev 1 board through a loopback cable (BOARD=rev1; docs/hardware-tests.md).
-	$(REQUIRE_REV1)
+hwtest: $(HWTEST_VENV_STAMP) ## Measure a rev 2 audio board through a loopback cable (docs/hardware-tests.md).
 	.venv/bin/python -B hwtest/run.py $(HWTEST_ARGS)
 
 hwtest-sim: $(HWTEST_VENV_STAMP) ## Run the hardware test suite against a simulated loopback, with no board.

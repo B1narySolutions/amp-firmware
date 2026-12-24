@@ -2,7 +2,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* Adafruit 5880 uses the opposite raw direction to clockwise-positive. */
+/* Positive is clockwise unless reversed: the 5880's raw count was checked by hand on the 7B. */
 int32_t qt_encoder_detents(const uint8_t bytes[4], bool reverse);
 uint32_t qt_encoder_u32(const uint8_t bytes[4]);
 

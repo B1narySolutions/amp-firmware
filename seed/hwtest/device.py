@@ -8,6 +8,8 @@ import numpy as np
 
 import analysis
 
+PROTOCOL = "2"
+
 
 class DeviceError(RuntimeError):
     pass
@@ -68,7 +70,11 @@ class SerialDevice:
             except DeviceError:
                 continue
             if line.startswith("HWTEST"):
-                return parse_fields(line)
+                fields = parse_fields(line)
+                # Older test firmware plays without checking that +5V is up.
+                if fields.get("proto") != PROTOCOL:
+                    raise DeviceError(f"The board runs another version of the test firmware (protocol {fields.get('proto')}, not {PROTOCOL}): run make hwtest-upload")
+                return fields
         raise DeviceError(f"{self.port} is not running the hardware test firmware (make hwtest-upload)")
 
     def set_load(self, percent):
@@ -88,8 +94,8 @@ class SerialDevice:
 
         return self._receive(f"run {frames}", frames / analysis.FS + 10.0)
 
-    def record_knobs(self, blocks):
-        return self._receive(f"knobs {blocks}", blocks / 1000.0 + 10.0)
+    def record_sense(self, blocks):
+        return self._receive(f"sense {blocks}", blocks / 1000.0 + 10.0)
 
     def _receive(self, command, timeout):
         header = parse_fields(self._command(command, timeout))
@@ -109,20 +115,24 @@ class SerialDevice:
 class SimulatedDevice:
     """test_hwtest.py checks that the suite measures these imperfections back."""
 
-    def __init__(self, loopback=True, dropout_at=None, seed=1):
-        self.loopback = loopback
+    # Calculated from the rev 2 schematic, with a 1 Vrms Daisy output and 3.9 Vpp at J1 as full scale.
+    LOOP_GAIN_DB = {"J5 to J1": -2.9, "J4 to J1": -7.2, "J4 to J2": -29.2}
+
+    def __init__(self, loop="J5 to J1", dropout_at=None, seed=1, powered=True):
+        self.loop = loop
+        self.powered = powered
         self.dropout_at = dropout_at
         self.rng = np.random.default_rng(seed)
         self.load = 0
         self.latency = 107
-        self.gain_db = -1.5
+        self.gain_db = self.LOOP_GAIN_DB.get(loop, 0.0)
         self.noise_dbfs = -100.0
         self.hum_dbfs = -110.0
         self.crosstalk_db = -80.0
         self.port = "simulated"
 
     def identify(self):
-        return {"proto": "1", "board": "simulated", "sr": "48000", "block": "48", "maxframes": "960000", "sdram": "ok"}
+        return {"proto": PROTOCOL, "board": "simulated", "sr": "48000", "block": "48", "maxframes": "960000", "sdram": "ok", "supply_mv": "4950" if self.powered else "0"}
 
     def set_load(self, percent):
         self.load = int(percent)
@@ -144,13 +154,19 @@ class SimulatedDevice:
         return y + 3e-4 * y**2 - 1e-3 * y**3
 
     def play_record(self, stimulus):
+        if not self.powered:
+            raise DeviceError("ERR +5V is low (0 mV), so the outputs are silent: power the board through J6")
         stimulus = np.asarray(stimulus, dtype=np.float64)
         n = len(stimulus)
         out = np.zeros((n, 2))
-        if self.loopback:
-            mix = stimulus[:, 0] + 10 ** (self.crosstalk_db / 20.0) * stimulus[:, 1]
+        if self.loop:
+            played, other = (0, 1) if self.loop.startswith("J4") else (1, 0)
+            mix = stimulus[:, played] + 10 ** (self.crosstalk_db / 20.0) * stimulus[:, other]
+            # The headphone amp inverts.
+            if played == 0:
+                mix = -mix
             delayed = np.concatenate([np.zeros(self.latency), mix])[:n]
-            out[:, 0] = self._chain(delayed)
+            out[:, 1 if self.loop.endswith("J2") else 0] = self._chain(delayed)
 
         noise_rms = 10 ** ((self.noise_dbfs + (2.0 if self.load else 0.0)) / 20.0) / np.sqrt(2)
         t = np.arange(n) / analysis.FS
@@ -162,6 +178,7 @@ class SimulatedDevice:
         timing = {"callbacks": n // 48, "max_us": 100 + 8 * self.load, "overruns": 0, "load": self.load}
         return out, timing
 
-    def record_knobs(self, blocks):
-        knobs = np.stack([32768 + 40 * self.rng.standard_normal(blocks), 60000 + 40 * self.rng.standard_normal(blocks)], axis=1)
-        return np.round(knobs), {"callbacks": blocks, "max_us": 20, "overruns": 0, "load": self.load}
+    def record_sense(self, blocks):
+        volts = (4.95 if self.powered else 0.0) + 0.002 * self.rng.standard_normal(blocks)
+        plugged = np.full(blocks, float(bool(self.loop) and self.loop.startswith("J4")))
+        return np.stack([volts, plugged], axis=1), {"callbacks": blocks, "max_us": 20, "overruns": 0, "load": self.load}

@@ -5,6 +5,8 @@ import numpy as np
 import analysis as an
 
 LOAD_PERCENT = 80
+# The rev 2 board's connectors, by (output, input). Output 0 is the headphones, 1 the speaker send.
+LOOPS = {(1, 0): "J5 to J1", (0, 0): "J4 to J1", (0, 1): "J4 to J2", (1, 1): "J5 to J2"}
 
 
 def write_wav(path, frames):
@@ -48,6 +50,7 @@ class Suite:
         loopback = bool(gains[out_ch, in_ch] > -40.0)
         return {
             "loopback": loopback,
+            "loop": LOOPS[int(out_ch), int(in_ch)] if loopback else None,
             "output": "LR"[out_ch],
             "input": "LR"[in_ch],
             "in_channel": int(in_ch),
@@ -103,9 +106,13 @@ class Suite:
         self.plots["linearity"] = rows
         reference = next(r["gain_db"] for r in rows if r["out_dbfs"] == -21.0)
         compressed = [r["out_dbfs"] for r in rows if r["gain_db"] < reference - 0.5]
-        # Clipping shows as harmonics (THD above 1 %); THD+N won't do, since
-        # at low levels it is mostly noise.
-        clipping = [r["out_dbfs"] for r in rows if r["thd_db"] > -40.0]
+        # Clipping shows as harmonics (THD above 1 %) at every level from its start up to full scale.
+        # Quiet levels alone can pass 1 % on noise.
+        clipping = []
+        for r in reversed(rows):
+            if r["thd_db"] <= -40.0:
+                break
+            clipping.insert(0, r["out_dbfs"])
         return {
             "rows": rows,
             "gain_spread_db": round(max(r["gain_db"] for r in rows) - min(r["gain_db"] for r in rows), 2),
@@ -135,13 +142,14 @@ class Suite:
         events, residual_dbfs, threshold_dbfs = an.find_glitches(an.settled(rec, 0.2), freq)
         return {"seconds": 12.0, "load_percent": LOAD_PERCENT, "glitches": len(events), "glitch_samples": events[:20], "residual_dbfs": round(residual_dbfs, 1), "threshold_dbfs": round(threshold_dbfs, 1)}
 
-    def knobs(self):
-        readings, _ = self.device.record_knobs(1000)
-        result = {}
-        for i, name in enumerate(("volume", "tone")):
-            raw = readings[:, i]
-            result[name] = {"mean_percent": round(float(raw.mean() / 655.35), 2), "std_percent": round(float(raw.std() / 655.35), 3), "peak_to_peak_percent": round(float(np.ptp(raw) / 655.35), 3), "std_lsb": round(float(raw.std()), 1)}
-        return result
+    def board_signals(self, routing):
+        readings, _ = self.device.record_sense(1000)
+        volts, plugged = readings[:, 0], readings[:, 1] > 0.5
+        supply = {"mean_v": round(float(volts.mean()), 3), "peak_to_peak_v": round(float(np.ptp(volts)), 4)}
+        detect = {"plugged_in": bool(plugged.mean() > 0.5), "changes": int(np.count_nonzero(np.diff(plugged)))}
+        if routing["loopback"]:
+            detect["matches_loop"] = detect["plugged_in"] == routing["loop"].startswith("J4")
+        return supply, detect
 
     def run(self):
         results = {"device": self.device.identify(), "tests": {}}
@@ -170,8 +178,8 @@ class Suite:
             self.log("continuity: 12 s tone under load, looking for dropouts")
             tests["continuity"] = self.continuity(in_ch)
 
-        self.log("knobs: ADC noise")
-        tests["knobs"] = self.knobs()
+        self.log("board: +5V and headphone detect")
+        tests["supply"], tests["headphone_detect"] = self.board_signals(tests["routing"])
         self.device.set_load(0)
         tests["timing"] = dict(self.timing)
         return results
