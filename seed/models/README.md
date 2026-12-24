@@ -16,9 +16,9 @@ link `pow`.
 
 - **Input trim** makes the model see about the level its capture was made at.
   The Twin's metadata records 0 dBFS as +18.2 dBu (`input_level_dbu`). The rev 2
-  carrier board's unity-gain guitar input reaches the Daisy's full scale at
-  about 3.9 Vpp, or +5.0 dBu, at the jack (`audio-board/rev2/DESIGN.md` in the
-  carrier board repository). So the Twin's trim is 5.0 − 18.2 = −13.2 dB. On
+  audio board's unity-gain guitar input reaches the Daisy's full scale at
+  about 3.9 Vpp, or +5.0 dBu, at the jack (`legacy/audio-board/rev2/DESIGN.md` in
+  amp-hardware). So the Twin's trim is 5.0 − 18.2 = −13.2 dB. On
   rev 1, the analog input level knob (RV1) comes first, so the trim is exact
   only where that knob gives unity gain. The other captures don't record
   their level, so their trims are 0 dB.
