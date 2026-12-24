@@ -116,6 +116,8 @@ host controls over USB serial. The protocol is described at the top of
 2. The firmware plays it on both outputs while recording both inputs in the
    same audio callbacks. It checks `5V_SENSE` every block, and goes silent and
    stops if +5V falls below 4.4 V. The speaker amp stays muted throughout.
+   If the audio callback stops, the watchdog resets the board, as in the main
+   firmware.
 3. The firmware sends the recording back, checked with a CRC.
 
 All signal generation and analysis is in Python (`hwtest/analysis.py`), so a

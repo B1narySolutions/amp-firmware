@@ -13,6 +13,7 @@
 #include "audio/audio_format.h"
 #include "board/rev2.h"
 #include "board/supply_gate.h"
+#include "board/watchdog.h"
 #include "daisy_seed.h"
 #include "hwtest/capture.h"
 #include "usbd_cdc.h"
@@ -57,6 +58,7 @@ static Capture capture;
 static SupplyGate supply_gate;
 static daisy::GPIO headphone_pin;
 static daisy::GPIO speaker_pin;
+static std::atomic<bool> watchdog_running{false};
 static std::atomic<uint32_t> load_percent{0};
 static volatile float load_sink = 0.0f;
 
@@ -110,6 +112,11 @@ static void RunSyntheticLoad(uint32_t start_tick) {
 
 void AudioCallback(daisy::AudioHandle::InputBuffer in, daisy::AudioHandle::OutputBuffer out, size_t frame_count) {
     const uint32_t start_tick = daisy::System::GetTick();
+
+    // Only here: a hang would otherwise loop the last block at full level and
+    // stop the +5V check, so the watchdog resets the board into silence.
+    if (watchdog_running.load(std::memory_order_acquire))
+        watchdog::Feed();
 
     const float sense_volts = SenseVolts();
     const BoardReading board{supply_gate.Update(sense_volts), sense_volts * rev2::kSupplyPerSense, !headphone_pin.Read()};
@@ -341,12 +348,21 @@ int main() {
     seed.usb_handle.Init(daisy::UsbHandle::FS_INTERNAL);
     seed.usb_handle.SetReceiveCallback(OnUsbReceive, daisy::UsbHandle::FS_INTERNAL);
     seed.StartAudio(AudioCallback);
+    const uint32_t audio_start_ms = daisy::System::GetNow();
+    while (callbacks.load(std::memory_order_relaxed) == 0 && daisy::System::GetNow() - audio_start_ms < 100) {
+    }
+    // Without a running callback nothing could play, or feed the watchdog.
+    if (callbacks.load(std::memory_order_relaxed) > 0) {
+        watchdog::Start();
+        watchdog_running.store(true, std::memory_order_release);
+    }
 
     uint32_t last_blink_ms = 0;
     bool led_on = false;
     while (true) {
         if (bootloader_requested.load(std::memory_order_relaxed)) {
-            seed.StopAudio();
+            // Audio keeps running, silent, because stopping it would let the
+            // watchdog reset back into this firmware first.
             daisy::System::Delay(50);
             daisy::System::ResetToBootloader(daisy::System::BootloaderMode::DAISY_INFINITE_TIMEOUT);
         }
