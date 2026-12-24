@@ -8,31 +8,14 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 work="$root/build/amp-sim"
-seed_commit=$(sed -n 's/^seed_commit=//p' "$root/seed3-link-firmware/build.sh")
+seed="$root/../seed"
 mkdir -p "$work"
 
-seed="$work/realtime-nam-seed3"
-if [[ ! -d "$seed/.git" ]]; then
-    git clone -q https://github.com/B1narySolutions/realtime-nam-seed3.git "$seed"
-fi
-if [[ "$(git -C "$seed" rev-parse HEAD)" != "$seed_commit" ]]; then
-    git -C "$seed" fetch -q origin
-    git -C "$seed" checkout -q --detach "$seed_commit"
-fi
-missing=0
 for name in $(cd "$seed" && python3 -B scripts/convert_a2.py names); do
-    [[ -f "$seed/models/local/$name.nam" ]] || missing=1
+    [[ -f "$seed/models/local/$name.nam" ]] || { bash "$seed/scripts/download_models.sh"; break; }
 done
-if [[ $missing -eq 1 ]]; then
-    (cd "$seed" && bash scripts/download_models.sh)
-fi
-# Per commit, because its amps change with models/amps.json.
-gen="$seed/build/generated"
-if [[ ! -f "$gen/embedded_a2_data.h" || "$(cat "$gen/.commit" 2>/dev/null)" != "$seed_commit" ]]; then
-    (cd "$seed" && python3 -B scripts/convert_a2.py header build/generated/embedded_a2_data.h)
-    echo "$seed_commit" > "$gen/.commit"
-    rm -f "$work/amp_sim"
-fi
+header=build/generated/embedded_a2_data.h
+make -s -C "$seed" -f make/models.mk "$header"
 
 proto="$root/firmware/main/seed_link_proto"
 python3 - "$proto/slp_params.h" "$work/param_names.h" <<'PY'
@@ -48,7 +31,8 @@ PY
 
 src="$seed/src"
 dsp="$root/seed-dsp"
-if [[ ! -x "$work/amp_sim" || "$root/tools/amp_sim/amp_sim.cpp" -nt "$work/amp_sim" || "$proto/slp_receiver.c" -nt "$work/amp_sim" \
+if [[ ! -x "$work/amp_sim" || "$seed/$header" -nt "$work/amp_sim" || -n "$(find "$src" -newer "$work/amp_sim" -print -quit)" \
+      || "$root/tools/amp_sim/amp_sim.cpp" -nt "$work/amp_sim" || "$proto/slp_receiver.c" -nt "$work/amp_sim" \
       || "$dsp/amp_controls.cpp" -nt "$work/amp_sim" || "$dsp/amp_controls.h" -nt "$work/amp_sim" \
       || "$dsp/effects.cpp" -nt "$work/amp_sim" || "$dsp/effects.h" -nt "$work/amp_sim" ]]; then
     echo "Building amp_sim..."

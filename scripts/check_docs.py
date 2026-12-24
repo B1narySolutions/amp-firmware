@@ -15,7 +15,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 # Generated or downloaded, so absent from a fresh clone.
 ABSENT = re.compile(r"(^|/)(build|libs|logs|\.venv|results|managed_components|models/(local|download|golden))(/|$)|(^|/)(sdkconfig|compile_commands\.json)$")
 # Paths in the amp-hardware repository.
-ELSEWHERE = re.compile(r"^(legacy/|audio-board/)")
+ELSEWHERE = re.compile(r"^(legacy|audio-board|amp-board)/")
 PATH = re.compile(r"^[\w.-]*(/[\w.-]+)*/?$")
 
 

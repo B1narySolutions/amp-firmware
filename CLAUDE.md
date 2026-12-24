@@ -5,9 +5,9 @@ Two firmwares for the capstone amp, each with its own CLAUDE.md:
 - `seed/`: the Daisy Seed's audio firmware.
 - `touchscreen/`: the ESP32-S3 touchscreen.
 
-`make check` here runs every check that needs no hardware, for both. Run it before merging: CI
-(`.github/workflows/ci.yml`) has been switched off since 2026-12-13, and `gh workflow enable ci.yml`
-turns it back on.
+`make check` here runs every check that needs no hardware, for both. CI (`.github/workflows/ci.yml`)
+runs the same checks on every pull request and every push to `main`, but nothing blocks a merge while
+they fail, so look before merging.
 
 Both firmwares compile the link protocol, `touchscreen/firmware/main/seed_link_proto/`, and the Seed
 compiles the effects and tuner in `touchscreen/seed-dsp/`. A change to either is a change to both
