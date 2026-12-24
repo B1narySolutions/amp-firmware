@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "board_init.h"
+#include "board_pins.h"
 #include "driver/gpio.h"
 #include "driver/i2c_master.h"
 #include "esp_adc/adc_oneshot.h"
@@ -18,12 +19,8 @@
 
 static const char *TAG = "knobs";
 
-#define KNOB_GPIO        GPIO_NUM_6   // J8 "GPIO" header: the only spare pin on the board
-#define TASK_PERIOD_MS   20           // 50 Hz
+#define TASK_PERIOD_MS   20
 #define TASK_PRIORITY    2            // below the Seed link (5) and LVGL (6)
-
-// ---------------------------------------------------------------------------------------------
-// Boot-time I2C scan of the shared bus. Probing is a few dozen short transactions, once.
 
 static const char *known_device(uint8_t addr) {
     switch (addr) {
@@ -48,9 +45,6 @@ static void scan_bus(i2c_master_bus_handle_t bus) {
     ESP_LOGI(TAG, "I2C scan (GPIO8/9): %d device(s): %s", found, found ? line : "none");
 }
 
-// ---------------------------------------------------------------------------------------------
-// Pot on GPIO6: master volume
-
 #if CONFIG_KNOBS_GPIO6_POT
 #define POT_SAMPLES      8
 #define POT_RAW_LO       60          // dead zones at both ends so 0 % and 100 % are reachable
@@ -65,14 +59,14 @@ static float s_pot_filtered = -1.0f, s_pot_applied = -1.0f;
 
 static bool pot_init(void) {
     adc_unit_t unit;
-    if (adc_oneshot_io_to_channel(KNOB_GPIO, &unit, &s_adc_ch) != ESP_OK) return false;
+    if (adc_oneshot_io_to_channel(PIN_KNOB, &unit, &s_adc_ch) != ESP_OK) return false;
     adc_oneshot_unit_init_cfg_t ucfg = { .unit_id = unit };
     if (adc_oneshot_new_unit(&ucfg, &s_adc) != ESP_OK) return false;
     adc_oneshot_chan_cfg_t ccfg = { .atten = ADC_ATTEN_DB_12, .bitwidth = ADC_BITWIDTH_DEFAULT };
     if (adc_oneshot_config_channel(s_adc, s_adc_ch, &ccfg) != ESP_OK) return false;
     // With no pot connected the pin would float and its noise could move the volume. The weak
     // internal pull-down holds it at 0 instead; against a 10k pot it costs ~5 % at mid-travel.
-    gpio_set_pull_mode(KNOB_GPIO, GPIO_PULLDOWN_ONLY);
+    gpio_set_pull_mode(PIN_KNOB, GPIO_PULLDOWN_ONLY);
     return true;
 }
 
@@ -85,8 +79,8 @@ static void pot_poll(void) {
     float pct = (sum / (float)POT_SAMPLES - POT_RAW_LO) * 100.0f / (POT_RAW_HI - POT_RAW_LO);
     pct = pct < 0 ? 0 : (pct > 100 ? 100 : pct);
 
-    // Median of the last few readings: a wiper that briefly loses contact reads 0 (the
-    // pull-down), and a median ignores that where an average would follow it.
+    // A wiper that briefly loses contact reads 0 (the pull-down),
+    // and a median ignores that where an average would follow it.
     static float hist[POT_MEDIAN];
     static int filled, at;
     hist[at] = pct;
@@ -116,17 +110,14 @@ static void pot_poll(void) {
     if (moved > threshold || moved < -threshold) {
         taken_over = true;
         s_pot_applied = s_pot_filtered;
-        // Same rule as dragging the on-screen master slider: moving the volume un-mutes.
+        // As on the on-screen master slider, moving the volume un-mutes.
         rig_set_master_volume((int32_t)(s_pot_filtered + 0.5f), RIG_SRC_KNOB);
         rig_set_muted(false, RIG_SRC_KNOB);
     }
 }
 #endif
 
-// ---------------------------------------------------------------------------------------------
-// Adafruit 5880/4991 seesaw encoders, polled over the four-wire STEMMA QT bus.
-// Register definitions follow Adafruit's seesaw driver. The raw seesaw delta is used as is,
-// which on our knobs makes clockwise increase the control.
+// Register definitions follow Adafruit's seesaw driver.
 #if CONFIG_KNOBS_ENCODERS
 #define SS_STATUS_BASE 0x00
 #define SS_STATUS_HW_ID 0x01
@@ -247,8 +238,6 @@ static void encoder_poll(encoder_t *e, unsigned which) {
 }
 #endif
 
-// ---------------------------------------------------------------------------------------------
-
 static void knobs_task(void *arg) {
     (void)arg;
 #if CONFIG_KNOBS_ENCODERS
@@ -275,7 +264,7 @@ static void knobs_task(void *arg) {
             }
             if (e->present) {
 #if CONFIG_KNOBS_GPIO6_ENCODER_INT
-                if (gpio_get_level(KNOB_GPIO) != 0 && e->button.raw_pressed == e->button.stable_pressed)
+                if (gpio_get_level(PIN_KNOB) != 0 && e->button.raw_pressed == e->button.stable_pressed)
                     continue;
 #endif
                 encoder_poll(e, i);
@@ -293,15 +282,15 @@ void knobs_init(void) {
 #if CONFIG_KNOBS_GPIO6_POT
     if (pot_init()) {
         any = true;
-        ESP_LOGI(TAG, "pot on GPIO%d (J8) as master volume", KNOB_GPIO);
+        ESP_LOGI(TAG, "pot on GPIO%d (J8) as master volume", PIN_KNOB);
     } else {
-        ESP_LOGE(TAG, "ADC setup on GPIO%d failed", KNOB_GPIO);
+        ESP_LOGE(TAG, "ADC setup on GPIO%d failed", PIN_KNOB);
     }
 #endif
 #if CONFIG_KNOBS_ENCODERS
 #if CONFIG_KNOBS_GPIO6_ENCODER_INT
     gpio_config_t io = {
-        .pin_bit_mask = 1ULL << KNOB_GPIO, .mode = GPIO_MODE_INPUT, .pull_up_en = GPIO_PULLUP_ENABLE};
+        .pin_bit_mask = 1ULL << PIN_KNOB, .mode = GPIO_MODE_INPUT, .pull_up_en = GPIO_PULLUP_ENABLE};
     gpio_config(&io);
 #endif
     if (s_enc[0].addr == s_enc[1].addr)

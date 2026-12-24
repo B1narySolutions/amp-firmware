@@ -1,39 +1,28 @@
 #!/usr/bin/env python3
-"""Golden reference for the ESP32's .nam packer.
+"""python tools/golden_pack.py
 
-Downloads (once) the three models listed in realtime-nam-seed3/models/amps.json into the
-git-ignored models/download/, checks their SHA-256, then runs the Seed repo's own
-scripts/convert_a2.py (imported read-only, the authority on validation and packing):
-extract the A2-Lite submodel, validate, round to float32, pack into the engine's layout.
-
-Writes models/golden/<amp>.a2l (packed little-endian float32, 7484 bytes) and prints each
-model's CRC32, which the device logs when it loads the same file. The C packer's host test
-(tests/host/test_nam.c) must produce these bytes exactly.
+Writes models/golden/<amp>.a2l (packed little-endian float32, 7484 bytes) and <amp>.name with the
+Seed's own scripts/convert_a2.py; tests/host/test_nam.c must produce the same bytes.
 
 The weights are T3K-licensed: never commit anything under models/.
-
-    python tools/golden_pack.py
 """
 
 import binascii
 import hashlib
 import json
-import os
 import struct
+import subprocess
 import sys
-import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-# The realtime-nam-seed3 checkout (read only). SEED_REPO overrides the default layout, e.g.
-# SEED_REPO=~/amp/ref-seed3 on a Mac. No bytecode is written into it.
-SEED = Path(os.environ.get("SEED_REPO") or ROOT.parent / "reference" / "realtime-nam-seed3").expanduser()
+SEED = ROOT.parent / "seed"
 sys.dont_write_bytecode = True
 DOWNLOAD = ROOT / "models" / "download"
 GOLDEN = ROOT / "models" / "golden"
 
 sys.path.insert(0, str(SEED / "scripts"))
-import convert_a2  # noqa: E402  (read-only import from the reference repo)
+import convert_a2  # noqa: E402
 
 
 def main():
@@ -44,7 +33,8 @@ def main():
     for amp in amps:
         src = DOWNLOAD / f"{amp['amp_id']}-a2-container.nam"
         if not src.exists():
-            urllib.request.urlretrieve(amp["url"], src)
+            # curl, like the Seed's download_models.sh: the host refuses urllib.
+            subprocess.run(["curl", "--fail", "--silent", "--show-error", "--location", amp["url"], "-o", str(src)], check=True)
         raw = src.read_bytes()
         digest = hashlib.sha256(raw).hexdigest()
         if digest != amp["download_sha256"]:
@@ -56,6 +46,7 @@ def main():
         blob = struct.pack(f"<{len(packed)}f", *packed)
         crc = binascii.crc32(blob) & 0xFFFFFFFF
         (GOLDEN / f"{amp['amp_id']}.a2l").write_bytes(blob)
+        (GOLDEN / f"{amp['amp_id']}.name").write_text((lite.get("metadata") or {}).get("name") or "", encoding="utf-8")
         manifest.append({"amp_id": amp["amp_id"], "name": amp["name"], "source": src.name,
                          "source_sha256": digest, "weights": len(packed), "bytes": len(blob),
                          "crc32": f"{crc:08x}"})

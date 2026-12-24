@@ -34,8 +34,6 @@ idf_component_register(
         "nam"
 )
 
-# Fail the build if the wire parameter registry (tools/param_ids.json) and the knobs defined in
-# ui_effects_data.c disagree, or if the generated headers are stale. See tools/gen_params.py.
 idf_build_get_property(python PYTHON)
 set(repo_root "${CMAKE_CURRENT_LIST_DIR}/../..")
 set(param_stamp "${CMAKE_CURRENT_BINARY_DIR}/param_map_check.stamp")
@@ -50,7 +48,6 @@ add_custom_command(
         "${CMAKE_CURRENT_LIST_DIR}/ui/ui_effects_data.h"
         "${CMAKE_CURRENT_LIST_DIR}/rig/param_map_gen.h"
         "${CMAKE_CURRENT_LIST_DIR}/seed_link_proto/slp_params.h"
-        "${repo_root}/docs/SEED_LINK_PROTOCOL.md"
     COMMENT "Checking the Seed link parameter map"
     VERBATIM)
 add_custom_target(param_map_check DEPENDS "${param_stamp}")

@@ -12,5 +12,4 @@ This repository joins `realtime-nam-seed3` (now `seed/`) and `esp32-touchscreen-
 `touchscreen/`), with both histories kept: `git log -- seed/` and `git log -- touchscreen/` show
 each one's commits with their original authors.
 
-CI (`.github/workflows/ci.yml`) runs the Seed firmware's `make check`, which builds it with the
-touchscreen's protocol, effects and tuner code, on every pull request and every push to `main`.
+`make check` runs every check for both firmwares that needs no hardware; `make help` lists its parts.

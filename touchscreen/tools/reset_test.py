@@ -49,7 +49,7 @@ def main():
         time.sleep(args.settle)
         try:
             lines = capture(args.console, 115200, args.timeout, False, wait=15, reset_grace=not args.no_grace)
-        except Exception as e:  # the port may not come back at all
+        except Exception as e:
             lines = [f"capture failed: {e}"]
         booted = any(l.startswith("DIAG ") or "DIAG {" in l for l in lines)
         last = next((l for l in reversed(lines) if l.strip()), "(no output)")

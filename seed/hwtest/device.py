@@ -1,6 +1,3 @@
-"""Talks to the hardware test firmware (src/hwtest/main.cpp) over USB serial,
-or to a simulated loopback for testing the suite without a board."""
-
 import glob
 import os
 import re
@@ -17,7 +14,6 @@ class DeviceError(RuntimeError):
 
 
 def find_port(timeout=15.0):
-    """The one USB serial port, waiting for it to appear after a flash."""
     if os.environ.get("PORT"):
         return os.environ["PORT"]
     deadline = time.time() + timeout
@@ -37,8 +33,6 @@ def parse_fields(line):
 
 
 class SerialDevice:
-    """The test firmware's line protocol. Every call waits for its reply."""
-
     def __init__(self, port, timeout=5.0):
         import serial
 
@@ -66,7 +60,6 @@ class SerialDevice:
         return self._line(timeout)
 
     def identify(self, attempts=8):
-        """Returns the id fields, retrying while the port settles after boot."""
         for _ in range(attempts):
             self.serial.reset_input_buffer()
             self.serial.write(b"id\n")
@@ -82,13 +75,10 @@ class SerialDevice:
         self._command(f"load {int(percent)}")
 
     def play_record(self, stimulus):
-        """Plays stimulus (frames x 2) and returns what both inputs recorded,
-        with the firmware's callback timing."""
         stimulus = np.ascontiguousarray(stimulus, dtype="<f4")
         frames = len(stimulus)
         payload = stimulus.tobytes()
 
-        # Upload, then check the board received exactly what was sent.
         self.serial.write(f"put {frames}\n".encode())
         self.serial.write(payload)
         reply = self._line(timeout=30.0 + len(payload) / 200e3)
@@ -117,10 +107,7 @@ class SerialDevice:
 
 
 class SimulatedDevice:
-    """A loopback from output L to input L with the imperfections the suite
-    looks for: latency, gain, AC coupling, a low-pass, noise, hum, mild
-    distortion, a little crosstalk, and an optional dropout. The self-test
-    (test_hwtest.py) checks that the suite measures them back."""
+    """test_hwtest.py checks that the suite measures these imperfections back."""
 
     def __init__(self, loopback=True, dropout_at=None, seed=1):
         self.loopback = loopback
@@ -144,7 +131,6 @@ class SimulatedDevice:
         pass
 
     def _chain(self, x):
-        # Gain, a 5 Hz one-pole high-pass, a 22 kHz one-pole low-pass, soft distortion.
         x = x * 10 ** (self.gain_db / 20.0)
         a_hp = np.exp(-2 * np.pi * 5.0 / analysis.FS)
         a_lp = np.exp(-2 * np.pi * 22000.0 / analysis.FS)
@@ -166,13 +152,11 @@ class SimulatedDevice:
             delayed = np.concatenate([np.zeros(self.latency), mix])[:n]
             out[:, 0] = self._chain(delayed)
 
-        # Noise (a little worse under load) and 60 Hz hum on both inputs.
         noise_rms = 10 ** ((self.noise_dbfs + (2.0 if self.load else 0.0)) / 20.0) / np.sqrt(2)
         t = np.arange(n) / analysis.FS
         hum = 10 ** (self.hum_dbfs / 20.0) * np.sin(2 * np.pi * 60.0 * t)
         out += noise_rms * self.rng.standard_normal((n, 2)) + hum[:, None]
 
-        # A dropped block: 48 samples of silence.
         if self.dropout_at is not None and self.dropout_at + 48 < n:
             out[self.dropout_at : self.dropout_at + 48, :] = 0.0
         timing = {"callbacks": n // 48, "max_us": 100 + 8 * self.load, "overruns": 0, "load": self.load}

@@ -7,12 +7,13 @@ Reads two consoles and never writes to either:
     ever sent to the Seed: its firmware treats some keys as commands ('B' reboots it into DFU).
 
 Every second it prints what is working, what isn't yet, and the next thing to check, in the
-order of LAB_DAY_CHECKLIST.md. With the Seed console it also cross-checks the DSP load and model
+order to check them. It starts with the wiring and ends with the checks only a person can do. With the Seed console it also cross-checks the DSP load and model
 the touchscreen shows against what the Seed prints, which proves they are real readings.
 
     python tools/lab_day.py                       # ports found by USB id
     python tools/lab_day.py --screen /dev/cu.usbmodem1101 --seed /dev/cu.usbmodem3301
     python tools/lab_day.py --seconds 120         # stop after two minutes
+    python tools/lab_day.py --wiring              # only print the wiring
 
 Both consoles are also written to logs/lab_screen.txt and logs/lab_seed.txt.
 """
@@ -25,15 +26,46 @@ import threading
 import time
 from pathlib import Path
 
-import serial  # pyserial; ships in the ESP-IDF python env
-from serial.tools import list_ports
+import slp
+
+# pyserial ships in the ESP-IDF python env. --wiring works without it.
+try:
+    import serial
+    from serial.tools import list_ports
+except ImportError:
+    serial = list_ports = None
 
 ROOT = Path(__file__).resolve().parent.parent
 ESP_VID = 0x303A                  # ESP32-S3 native USB Serial/JTAG
 SEED_VID, SEED_PID = 0x0483, 0x5740  # STM32 USB CDC (the Seed's console)
 
-# The Seed's 1 Hz status line (realtime-nam-seed3 src/main.cpp ReportStatus).
+# The Seed's 1 Hz status line (seed/src/diagnostics.cpp ReportIfDue).
 SEED_STATUS = re.compile(r"\[(\w+)\s+(.*?)\s*\]\s+cab\s+(\S+)\s+avg\s+(\d+)%.*?peak\s+(\d+)%.*?overruns\s+(\d+)")
+
+
+WIRING = """\
+Wire it with both boards off. Touchscreen header H3 "UART2", switch SW1 on UART2:
+
+  signal         H3 pin   amp board J3   bare Seed
+  GND            2        1              DGND (pin 40)
+  Seed TX -> RX  3        2              D13 (pin 14)
+  Seed RX <- TX  4        3              D14 (pin 15)
+  3V3            1        leave empty    leave empty
+
+Use three wires. On the old Seed3 carrier (J4) pin 4 is +5 V: a straight 4-wire cable puts it on the
+ESP32's 3.3 V rail.
+"""
+
+BY_HAND = """\
+All link checks pass. Now by hand:
+    Mute           tap MUTE while playing: silent at once, and the same level when un-muted
+    Master         drag MASTER: the level follows without zipper noise
+    Amps           tap each AMP card: the Seed prints ">>> ... loaded"
+    Meters         play: IN and OUT move, with no MOCK tag
+    SD profile     AMP > SD Library > pick one: "Uploading", then "Running on the Seed"
+    Seed reset     the touchscreen re-sends everything, and the SD profile if one is selected
+    Cable pull     5 s: "link lost", the sound unchanged, then "link back"
+"""
 
 
 def find_port(vid, pid=None):
@@ -47,8 +79,7 @@ REOPEN_GRACE_S = 1.5  # a board that reset: wait before opening (the touchscreen
 
 
 class Console(threading.Thread):
-    """Reads one port line by line into a log file and a list; never writes to it. Reopens the
-    port when the board comes back after a reset or a replug."""
+    """Never writes to the port: the Seed treats some keys as commands."""
 
     def __init__(self, port, out):
         super().__init__(daemon=True)
@@ -61,7 +92,6 @@ class Console(threading.Thread):
         with open(self.out, "wb") as sink:
             first = True
             while True:
-                # Wait for the port, and give a board that just came back a moment to boot.
                 if not first:
                     while not any(p.device == self.port for p in list_ports.comports()):
                         time.sleep(0.2)
@@ -111,14 +141,14 @@ class Console(threading.Thread):
 
 class State:
     def __init__(self):
-        self.diag = None          # last touchscreen DIAG dict
+        self.diag = None
         self.first_diag = None
-        self.hello = None         # last "Seed HELLO" log line from the touchscreen
+        self.hello = None
         self.mock = False
-        self.seed_status = None   # last parsed Seed status line
-        self.seed_status_at = 0.0  # when it arrived (time.monotonic)
-        self.seed_link_up = None  # from the Seed's ">>> touchscreen link up/lost"
-        self.seed_events = []     # other ">>> ..." lines from the Seed
+        self.seed_status = None
+        self.seed_status_at = 0.0
+        self.seed_link_up = None
+        self.seed_events = []
         self.err_start = None
         self.started = time.monotonic()
 
@@ -160,7 +190,6 @@ def checklist(st, have_seed_console):
     s = st.diag["seed"]
     age = time.monotonic() - st.started
     rows.append(("OK", f"touchscreen running: fw {st.diag.get('fw')}, up {st.diag['up']} s"))
-    # The Seed's own console works without the link, so it is shown from the start.
     seed_fresh = st.seed_status is not None and time.monotonic() - st.seed_status_at < 3
     if have_seed_console:
         if st.seed_status and not seed_fresh:
@@ -173,7 +202,6 @@ def checklist(st, have_seed_console):
         else:
             rows.append(("..", "Seed console: waiting for its 1 Hz status line"))
 
-    # 1. Bytes from the Seed at all.
     if s["rx"] == 0:
         rows.append(("!!" if age > 10 else "..", "bytes from the Seed: none yet (rx 0)"))
         return rows, ("No bytes arrive. Power off and check: Seed D13 -> H3 pin 3 and D14 -> H3 pin 4 "
@@ -182,10 +210,9 @@ def checklist(st, have_seed_console):
     errs = s["err"] - (st.err_start or 0)
     if errs > 5 and s["conn"] is False:
         rows.append(("!!", f"bytes arrive but don't decode (rx {s['rx']}, errors +{errs})"))
-        return rows, "Wrong baud or a noisy line: both sides must be 1,000,000 baud; check the GND wire."
+        return rows, f"Wrong baud or a noisy line: both sides must be at {slp.BAUD} baud; check the GND wire."
     rows.append(("OK", f"bytes from the Seed: rx {s['rx']} frames, tx {s['tx']}"))
 
-    # 2. Handshake.
     if not s["conn"]:
         rows.append(("..", "Seed HELLO: not yet"))
         return rows, "Frames arrive but no HELLO yet; wait a second, or check the Seed's firmware version."
@@ -199,7 +226,6 @@ def checklist(st, have_seed_console):
             rows.append(("OK" if st.seed_link_up else "!!",
                          "Seed console: touchscreen link " + ("up" if st.seed_link_up else "LOST")))
 
-    # 3. Link health.
     rows.append(("OK" if errs <= 2 else "!!", f"link errors since start: {errs} (a couple at connect is normal)"))
     rows.append(("OK" if s["ovr"] <= 1 else "!!", f"UART overruns on the touchscreen: {s['ovr']} (one at connect is normal)"))
     rows.append(("OK" if s["snap_ok"] and s["snap_ok"] >= s["snaps"] - 1 else "..",
@@ -207,7 +233,6 @@ def checklist(st, have_seed_console):
     rows.append(("OK" if s["rtt"] > 0 else "..",
                  f"ping round trip: {s['rtt']:.2f} ms" if s["rtt"] > 0 else "ping: press Test Mode > Ping SEED"))
 
-    # 4. Telemetry, cross-checked against the Seed's own console.
     if not s.get("stv"):
         rows.append(("..", "Seed STATUS (DSP load, model): none yet"))
     else:
@@ -227,11 +252,10 @@ def checklist(st, have_seed_console):
     if st.mock or s.get("mock"):
         return rows, "This peer is a PC simulator. For the real Seed: its link build, its USB cable, SW1 on UART2."
     if any(m == "!!" for m, _ in rows):
-        return rows, "Look at the [!!] rows above; LAB_DAY_CHECKLIST.md section 5 lists the usual causes."
+        return rows, "Look at the [!!] rows above."
     if not s.get("stv") or not s["metv"]:
         return rows, "Link is up; STATUS/METERS should follow within a second (the Seed sends them)."
-    return rows, ("All link checks pass. Now LAB_DAY_CHECKLIST.md section 6: mute, master, amp cards, "
-                  "meters while playing, SD profile, Seed reboot, cable pull.")
+    return rows, BY_HAND.rstrip()
 
 
 def main():
@@ -239,7 +263,14 @@ def main():
     ap.add_argument("--screen", help="touchscreen native USB port (default: found by USB id)")
     ap.add_argument("--seed", help="Seed USB console port (default: found by USB id; optional)")
     ap.add_argument("--seconds", type=float, default=0, help="stop after this long (0 = until Ctrl-C)")
+    ap.add_argument("--wiring", action="store_true", help="print the wiring and exit")
     args = ap.parse_args()
+
+    print(WIRING)
+    if args.wiring:
+        return
+    if serial is None:
+        sys.exit("pyserial is missing: use the ESP-IDF Python")
 
     screen = args.screen or find_port(ESP_VID)
     if not screen:

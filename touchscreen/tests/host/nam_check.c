@@ -1,6 +1,5 @@
-// nam_check <file.nam> [--dump out.a2l]: runs the firmware's .nam loader on one file and prints
-// "OK <crc32> <name>" or "ERR <code> <reason>". Used by tools/nam_diff_test.py to compare every
-// accept/reject decision with convert_a2.py.
+// nam_check <file.nam> [--dump out.a2l]
+// Prints "OK <crc32> <name>" or "ERR <code> <reason>" for tools/nam_diff_test.py.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

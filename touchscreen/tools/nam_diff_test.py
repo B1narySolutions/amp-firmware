@@ -22,9 +22,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-# The realtime-nam-seed3 checkout (read only). SEED_REPO overrides the default layout, e.g.
-# SEED_REPO=~/amp/ref-seed3 on a Mac. No bytecode is written into it.
-SEED = Path(os.environ.get("SEED_REPO") or ROOT.parent / "reference" / "realtime-nam-seed3").expanduser()
+SEED = ROOT.parent / "seed"
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(SEED / "scripts"))
 import convert_a2  # noqa: E402
@@ -34,8 +32,7 @@ SOURCE = ROOT / "models" / "download" / "Fender-a2-container.nam"
 
 
 def python_reference(raw: bytes):
-    """What the ESP32 pipeline does, in the reference code: extract() for a container, else
-    checked_weights(), then pack(). Any exception is a reject."""
+    """Any exception is a reject."""
     try:
         doc = json.loads(raw)
         if isinstance(doc, dict) and doc.get("architecture") == "SlimmableContainer":
@@ -125,7 +122,7 @@ def main():
     text_case("UTF-8 BOM", lambda t: b"\xef\xbb\xbf" + t.encode())
     text_case("trailing garbage", lambda t: (t + " x").encode())
     text_case("truncated", lambda t: t[: len(t) // 2].encode())
-    # Random re-spellings of the Lite weights (exponents, trailing zeros): same floats.
+    # The same floats, re-spelled (exponents, trailing zeros).
     rnd = random.Random(1)
     for k in range(5):
         d = copy.deepcopy(base)
@@ -133,7 +130,7 @@ def main():
         idx = rnd.sample(range(len(w) - 1), 50)
         text = json.dumps(d)
         for i in idx:
-            w[i] = round(w[i], rnd.randint(3, 12))  # changed values, still valid
+            w[i] = round(w[i], rnd.randint(3, 12))
         cases.append((f"random weight values #{k}", json.dumps(d).encode()))
         del text
 

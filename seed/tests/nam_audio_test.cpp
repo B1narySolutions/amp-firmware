@@ -28,14 +28,10 @@ int main(int argc, char **argv) {
     input.fill(0.5f);
     audio.Process(input.data(), left.data(), right.data(), 49, false);
     assert(left[48] == 0.4f && right[48] == 0.4f);
-    // Reuse the audio path across switches to every amp, then back to the first.
     for (int step = 0; step <= kAmpCount; ++step) {
         const int id = step % kAmpCount + 1;
         const AmpId amp = static_cast<AmpId>(id);
         const bool cabinet_default = !AmpIncludesCabinet(amp);
-        // Each load turns the cabinet on, unless the capture has its own, so
-        // expect upstream's output through it where it is on, and then the
-        // amp's output trim. Flipping it before the load checks the reset.
         std::vector<float> reference = ReadReference(argv[id]);
         if (cabinet_default)
             CabFilter().Process(reference.data(), reference.size());
@@ -49,8 +45,6 @@ int main(int argc, char **argv) {
         assert(left[48] == 0.4f && right[48] == 0.4f);
         bool bypassed = false;
         for (int offset = 0; offset < kTestSamples;) {
-            // Bypass skips the model, so its state must not advance: after
-            // unrelated bypassed input, the stream resumes where it left off.
             if (offset >= 12000 && !bypassed) {
                 bypassed = true;
                 for (int block = 0; block < 80; ++block) {
@@ -66,7 +60,6 @@ int main(int argc, char **argv) {
                     assert(left[48] == 123.0f && right[48] == 123.0f);
                 }
             }
-            // Undo the amp's input trim, so the model sees upstream's input.
             const int frames = std::min(offset % 3 == 0 ? 48 : 17, kTestSamples - offset);
             for (int i = 0; i < frames; ++i)
                 input[i] = TestInput(offset + i) / AmpInputGain(amp);
@@ -92,7 +85,6 @@ int main(int argc, char **argv) {
         for (int i = 0; i < 3; ++i)
             assert(std::isfinite(left[i]) && std::fabs(left[i]) <= 1);
     }
-    // With the cabinet off, the output is upstream's again, after the trims.
     const AmpId first = static_cast<AmpId>(1);
     const std::vector<float> raw_reference = ReadReference(argv[1]);
     assert(audio.LoadAmpModel(first));
@@ -104,7 +96,6 @@ int main(int argc, char **argv) {
         for (int i = 0; i < 48; ++i)
             assert(std::fabs(left[i] - std::clamp(raw_reference[offset + i] * AmpOutputGain(first) * NamAudio::kOutputGain, -1.0f, 1.0f)) < 1e-4f);
     }
-    // An amp whose capture has its own cabinet can still have the EQ turned on.
     for (int id = 1; id <= kAmpCount; ++id) {
         const AmpId amp = static_cast<AmpId>(id);
         if (!AmpIncludesCabinet(amp))
@@ -125,7 +116,6 @@ int main(int argc, char **argv) {
     input.fill(0.5f);
     audio.Process(input.data(), left.data(), right.data(), 48, false);
     assert(left[0] == 0.4f && right[47] == 0.4f);
-    // The knobs apply in bypass too: fully down is silence, half way -18 dB.
     audio.SetKnobs(0.0f, 1.0f);
     audio.ResetKnobs();
     audio.Process(input.data(), left.data(), right.data(), 48, true);
@@ -134,7 +124,6 @@ int main(int argc, char **argv) {
     audio.ResetKnobs();
     audio.Process(input.data(), left.data(), right.data(), 48, true);
     assert(std::fabs(left[47] - 0.4f * 0.125f) < 1e-6f && left[47] == right[47]);
-    // NaN and infinity never reach the tone filter, so they can't stick in it.
     audio.SetKnobs(1.0f, 0.5f);
     audio.ResetKnobs();
     input[0] = std::numeric_limits<float>::quiet_NaN();

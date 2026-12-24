@@ -1,5 +1,3 @@
-"""Turns a run's results into pass/fail checks, plots and a Markdown report."""
-
 import json
 
 import numpy as np
@@ -23,8 +21,7 @@ def lookup(results, path):
 
 
 def evaluate(results, limits_path):
-    """One row per limit: its value, the limit, and PASS, FAIL or SKIP (when
-    the test didn't run, e.g. no loopback cable or no firmware check)."""
+    """SKIP means the test didn't run, e.g. no loopback cable or no firmware check."""
     checks = []
     for limit in json.loads(limits_path.read_text())["checks"]:
         value = lookup(results, limit["path"])
@@ -46,7 +43,6 @@ def evaluate(results, limits_path):
 
 
 def plot(suite, out_dir):
-    """Saves the plots this run has data for. Returns their file names."""
     import matplotlib
 
     matplotlib.use("Agg")

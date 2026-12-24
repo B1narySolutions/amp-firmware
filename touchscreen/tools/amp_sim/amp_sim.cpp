@@ -1,13 +1,3 @@
-// amp_sim: the Seed's amp engine on the Mac, controlled by the real touchscreen.
-//
-// Runs Rocco's realtime-nam-seed3 audio code (NamAudio: the A2-Lite amp models, cabinet EQ, volume
-// and tone controls) on a simulated guitar, plays it on the Mac's speakers and records it, and
-// takes its orders over the link from the touchscreen exactly as the Seed build with the link does
-// (slp_receiver.c, the same master/mute ramp and model switching as docs/seed3-link.patch). The amp's
-// own knobs run seed-dsp/amp_controls: each amp's real controls around the capture; GATE, COMP,
-// DRIVE, CHORUS, DELAY and REVERB run seed-dsp/effects in the touchscreen's chain order. Every change
-// the touchscreen sends is printed with whether it changes the sound, how, and how long it took.
-//
 // The touchscreen labels everything it shows from here MOCK: the sound is the Seed's code, but the
 // DSP load is the Mac's. Build and run with tools/amp_sim/run.sh.
 #include "amp_controls.h"
@@ -52,13 +42,11 @@ const auto g_t0 = std::chrono::steady_clock::now();
 
 double NowMs() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - g_t0).count(); }
 
-// ---------------------------------------------------------------------------------------------
-// Simulated guitar: Karplus-Strong strings strumming power chords in E, at about DI level.
+// Karplus-Strong strings, at about DI level.
 
 class Guitar {
   public:
     float Next() {
-        // Strum the next chord every 1.6 s, low string first, 12 ms apart.
         if (sample_ % (kRate * 16 / 10) == 0)
             chord_ = (chord_ + 1) % 4;
         const int64_t in_chord = sample_ % (kRate * 16 / 10);
@@ -74,7 +62,7 @@ class Guitar {
             const size_t n = st.buf.size();
             const float out = st.buf[st.pos];
             const float next = st.buf[(st.pos + 1) % n];
-            st.buf[st.pos] = (0.7f * out + 0.3f * next) * 0.996f; // brighter than plain averaging
+            st.buf[st.pos] = (0.7f * out + 0.3f * next) * 0.996f;
             st.pos = (st.pos + 1) % n;
             sum += out;
         }
@@ -106,7 +94,7 @@ class Guitar {
     std::mt19937 rng_{1234};
 };
 
-// A WAV file instead of the synthesized guitar (48 kHz, 16/24-bit PCM or 32-bit float; first channel).
+// 48 kHz, 16/24-bit PCM or 32-bit float; first channel.
 bool LoadWav(const char *path, std::vector<float> &out) {
     FILE *f = fopen(path, "rb");
     if (!f)
@@ -164,8 +152,7 @@ void WriteWav(const std::string &path, const std::vector<int16_t> &s) {
     fclose(f);
 }
 
-// ---------------------------------------------------------------------------------------------
-// State the link sets (main thread) and the audio engine reads (audio thread), as on the Seed.
+// Set by the main thread, read by the audio thread, as on the Seed.
 
 std::atomic<float> g_master_target{1.0f};
 std::atomic<uint32_t> g_master_gen{0};
@@ -173,8 +160,7 @@ std::atomic<int> g_requested_amp{1}; // 0 = bypass, else AmpId
 std::atomic<uint32_t> g_amp_gen{0};
 std::atomic<bool> g_requested_cab{true};
 
-// The amp's own knobs (seed-dsp/amp_controls): configured here in the main thread, run in the
-// audio thread. Slots as the touchscreen's AMP knobs; all at 50 (Fender Bright off) = the capture.
+// Configured in the main thread, run in the audio thread.
 ampctl::AmpControls g_ctl;
 int16_t g_amp_knobs[ampctl::kSlots] = {50, 50, 50, 50, 0};
 int16_t g_amp_knobs_printed[ampctl::kSlots] = {50, 50, 50, 50, 0};
@@ -182,19 +168,15 @@ bool g_amp_knobs_seen = false;  // the touchscreen's first full set (its snapsho
 int g_amp_knob_updates = 0;
 double g_amp_switch_ms = -1e9; // knob values arriving with an amp switch are that amp's, not changes
 
-// The effects (seed-dsp/effects: gate, comp, drive, chorus, delay, reverb): set from the main
-// thread, run in the audio thread in the touchscreen's chain order, pedals before the amp and the
-// rest after it, as on the Seed.
+// Set from the main thread, run in the audio thread.
 std::vector<float> g_delay_mem(fx::Delay::kMemFloats), g_reverb_mem(fx::Reverb::kMemFloats), g_chorus_mem(fx::Chorus::kMemFloats);
 fx::Rig g_rig;
 
-// What the engine has applied, and when (for the latency lines).
 std::atomic<uint32_t> g_master_applied_gen{0}, g_amp_applied_gen{0};
 std::atomic<double> g_master_applied_ms{0}, g_amp_applied_ms{0};
 std::atomic<int> g_active_amp{1};
 std::atomic<bool> g_model_ok{true};
 
-// Measurements for METERS, STATUS and the console.
 std::atomic<float> g_in_peak{0}, g_out_peak{0};
 std::atomic<uint32_t> g_clips{0}, g_blocks{0}, g_overruns{0};
 std::atomic<double> g_proc_us{0}, g_proc_max_us{0}, g_in_sq{0}, g_out_sq{0};
@@ -211,21 +193,19 @@ void AddTo(std::atomic<double> &a, double v) {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// The audio engine: one 48-sample block, exactly the Seed's order of operations.
+// One 48-sample block, in exactly the Seed's order of operations.
 
 class Engine {
   public:
     explicit Engine(std::vector<float> wav) : wav_(std::move(wav)) {
         g_rig.Init(g_delay_mem.data(), g_reverb_mem.data(), g_chorus_mem.data());
         audio_.LoadAmpModel(AmpId::Fender);
-        audio_.SetKnobs(1.0f, 1.0f); // the carrier's volume and tone knobs, fully up
+        audio_.SetKnobs(1.0f, 1.0f);
         audio_.ResetKnobs();
         record_.reserve(static_cast<size_t>(kRate) * 600);
     }
 
     void Block(float *out) {
-        // Model and cabinet changes, as ApplyPendingAmpCommand / ApplyPendingCabinetCommand do.
         const uint32_t amp_gen = g_amp_gen.load(std::memory_order_acquire);
         if (amp_gen != amp_gen_seen_) {
             amp_gen_seen_ = amp_gen;
@@ -244,13 +224,10 @@ class Engine {
         if (cab != audio_.CabinetEnabled())
             audio_.SetCabinet(cab);
 
-        // The guitar.
         float in[kBlock], left[kBlock], right[kBlock];
         for (int i = 0; i < kBlock; ++i)
             in[i] = wav_.empty() ? guitar_.Next() : wav_[wav_pos_++ % wav_.size()];
 
-        // The pedals before the amp, the amp's drive, NamAudio, the amp's tone controls, the effects
-        // after the amp, then the touchscreen's master ramped across the block (docs/seed3-link.patch).
         // On the Seed the tone controls belong between the model and the cabinet EQ; both are
         // linear, so after the cabinet sounds the same.
         const auto t0 = std::chrono::steady_clock::now();
@@ -287,7 +264,6 @@ class Engine {
         }
         const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
 
-        // Measurements.
         if (out_max >= 1.0f)
             g_clips.fetch_add(1);
         if (us >= kBlockUs)
@@ -328,8 +304,7 @@ void AudioQueueCallback(void *, AudioQueueRef q, AudioQueueBufferRef b) {
     AudioQueueEnqueueBuffer(q, b, 0, nullptr);
 }
 
-// ---------------------------------------------------------------------------------------------
-// Serial port at 1 Mbaud (the touchscreen's "USB TO UART" port, SW1 on UART1).
+// The touchscreen's "USB TO UART" port, with SW1 on UART1.
 
 int g_fd = -1;
 
@@ -346,7 +321,7 @@ bool OpenPort(const char *port) {
     tio.c_cc[VMIN] = tio.c_cc[VTIME] = 0;
     if (tcsetattr(g_fd, TCSANOW, &tio))
         return false;
-    speed_t speed = 1000000;
+    speed_t speed = SLP_BAUD;
     if (ioctl(g_fd, IOSSIOSPEED, &speed))
         return false;
     int lines = TIOCM_DTR | TIOCM_RTS; // don't reset the ESP32 through its auto-reset circuit
@@ -372,9 +347,6 @@ void PortSend(void *, const uint8_t *b, size_t n) {
 
 uint32_t LinkNow(void *) { return static_cast<uint32_t>(NowMs()); }
 
-// ---------------------------------------------------------------------------------------------
-// Hooks: what the touchscreen sends, printed with whether it changes the sound.
-
 struct PendingLatency {
     double received_ms;
     uint32_t gen;
@@ -382,9 +354,9 @@ struct PendingLatency {
     std::string what;
 };
 std::vector<PendingLatency> g_pending;
-std::map<uint16_t, int16_t> g_params;          // last value per parameter
-std::map<uint16_t, int16_t> g_params_changed;  // changed since the last print
-std::map<uint16_t, int16_t> g_fx_params_changed; // effect knobs changed since the last print
+std::map<uint16_t, int16_t> g_params;
+std::map<uint16_t, int16_t> g_params_changed;
+std::map<uint16_t, int16_t> g_fx_params_changed;
 std::map<int, std::pair<bool, int>> g_fx;      // fx -> (on, model)
 uint8_t g_master_volume = 255;
 bool g_muted = false;
@@ -450,7 +422,6 @@ void OnSelectModel(void *, const slp_select_model_t *m, const uint8_t *) {
     g_pending.push_back({NowMs(), gen, true, what});
 }
 
-// The model names, as the touchscreen lists them.
 const char *ModelName(uint8_t fx, uint8_t m) {
     static const char *drive[] = {"Tube Screamer", "Big Muff", "Klon-style", "Rat Distortion"};
     static const char *chorus[] = {"Classic Chorus", "Dimension", "Ensemble"};
@@ -465,7 +436,7 @@ const char *ModelName(uint8_t fx, uint8_t m) {
     }
 }
 
-// An effect knob in words, e.g. "DELAY TIME 60 (278 ms)".
+// e.g. "DELAY TIME 60 (278 ms)"
 std::string DescribeFxKnob(uint16_t id, int16_t v) {
     char b[80];
     const uint8_t drive = g_rig.Model(SLP_FX_DRIVE), chorus = g_rig.Model(SLP_FX_CHORUS);
@@ -572,11 +543,10 @@ double Db(double x) { return x > 1e-9 ? 20 * std::log10(x) : -120.0; }
 
 void SigInt(int) { g_quit = true; }
 
-} // namespace
+}
 
-// ---------------------------------------------------------------------------------------------
-// --demo: renders before/after clips of each amp control into one WAV (no touchscreen needed) and
-// measures what changed in the rendered audio, by band.
+// --demo: renders before/after clips of each amp control
+// into one WAV and measures what changed, by band.
 
 struct DemoFx {
     uint8_t fx = 0; // a link effect id; 0 none
@@ -590,13 +560,13 @@ struct DemoClip {
     DemoFx fx[2] = {};
 };
 
-// RMS level in three bands of a rendered clip (band-pass biquads), in dBFS.
+// dBFS.
 struct Bands {
     double low, mid, high, all;
 };
 Bands Measure(const std::vector<float> &x) {
     auto band = [&](double f_lo, double f_hi) {
-        // Two RBJ band-pass sections (0 dB at the centre) around the band's geometric centre.
+        // Two RBJ band-pass sections around the band's geometric centre.
         const double f0 = std::sqrt(f_lo * f_hi), q = f0 / (f_hi - f_lo), w = 2 * M_PI * f0 / kRate, al = std::sin(w) / (2 * q);
         const double a0 = 1 + al, b0 = al / a0, b2 = -al / a0, a1 = -2 * std::cos(w) / a0, a2 = (1 - al) / a0;
         double z[2][2] = {}, sq = 0;
@@ -665,7 +635,7 @@ int RunDemo(const std::string &dir) {
         audio.ResetKnobs();
         ampctl::AmpControls ctl;
         ctl.Configure(ampctl::VoicingForAmpId(c.amp), c.knobs);
-        auto rig_owner = std::make_unique<fx::Rig>(); // a fresh one per clip
+        auto rig_owner = std::make_unique<fx::Rig>();
         fx::Rig &rig = *rig_owner;
         rig.Init(g_delay_mem.data(), g_reverb_mem.data(), g_chorus_mem.data());
         for (const DemoFx &f : c.fx) {
@@ -729,7 +699,7 @@ int main(int argc, char **argv) {
         return 2;
     }
     if (!OpenPort(port)) {
-        fprintf(stderr, "can't open %s at 1000000 baud\n", port);
+        fprintf(stderr, "can't open %s at %d baud\n", port, SLP_BAUD);
         return 2;
     }
     std::vector<float> input;
@@ -740,7 +710,7 @@ int main(int argc, char **argv) {
     setvbuf(stdout, nullptr, _IOLBF, 0);
     signal(SIGINT, SigInt);
 
-    // The receiver, configured like the Seed build but as a mock, so the touchscreen labels it.
+    // A mock, so the touchscreen labels it.
     static slp_builtin_t builtins[kAmpCount];
     for (int i = 0; i < kAmpCount; ++i) {
         builtins[i].id = static_cast<uint8_t>(i + 1);
@@ -765,7 +735,6 @@ int main(int argc, char **argv) {
     static slp_receiver_t rx;
     slp_rx_init(&rx, &cfg);
 
-    // Audio: the Mac's speakers through an AudioQueue (10 ms buffers), or a paced thread.
     static Engine engine(std::move(input));
     g_engine = &engine;
     AudioQueueRef queue = nullptr;
@@ -809,7 +778,6 @@ int main(int argc, char **argv) {
     double next_status = 0, next_meters = 0, next_line = 1000, next_params = 0;
     uint64_t last_blocks = 0;
     while (!g_quit && (seconds <= 0 || NowMs() < seconds * 1000)) {
-        // Link.
         uint8_t buf[512];
         pollfd p{g_fd, POLLIN, 0};
         if (poll(&p, 1, 2) > 0) {
@@ -820,7 +788,6 @@ int main(int argc, char **argv) {
         slp_rx_poll(&rx);
         const double now = NowMs();
 
-        // Changes that reached the audio: print with how long it took.
         for (auto it = g_pending.begin(); it != g_pending.end();) {
             const bool done = it->amp ? g_amp_applied_gen.load() >= it->gen : g_master_applied_gen.load() >= it->gen;
             if (!done) {
@@ -835,7 +802,6 @@ int main(int argc, char **argv) {
                 Event("    model FAILED to load; audio is bypassed");
             it = g_pending.erase(it);
         }
-        // Amp knob changes: grouped like the others, each with what it did to the sound.
         if (now >= next_params) {
             const int amp = g_active_amp.load();
             const ampctl::Voicing v = ampctl::VoicingForAmpId(amp ? amp : 1);
@@ -870,7 +836,6 @@ int main(int argc, char **argv) {
                 next_params = now + 300;
             }
         }
-        // Effect knobs: grouped the same way, each in words.
         if (now >= next_params && !g_fx_params_changed.empty()) {
             std::string s;
             bool audible = false;
@@ -882,7 +847,6 @@ int main(int argc, char **argv) {
             g_fx_params_changed.clear();
             next_params = now + 300;
         }
-        // Other knob changes: grouped, since a slider drag sends many.
         if (now >= next_params && !g_params_changed.empty()) {
             std::string s;
             for (auto &[id, v] : g_params_changed)
@@ -893,7 +857,6 @@ int main(int argc, char **argv) {
             next_params = now + 300;
         }
 
-        // Telemetry, like the Seed: STATUS twice a second, METERS about 30 times a second.
         if (slp_rx_link_up(&rx) && now >= next_status) {
             next_status = now + 500;
             const uint64_t blocks = g_blocks.load();
@@ -919,7 +882,6 @@ int main(int argc, char **argv) {
             slp_rx_send_meters(&rx, &m);
         }
 
-        // Once a second: what's playing and how loud.
         if (now >= next_line) {
             next_line += 1000;
             const double n = static_cast<double>(std::max<uint64_t>(1, g_level_samples.exchange(0)));
@@ -936,7 +898,6 @@ int main(int argc, char **argv) {
         }
     }
 
-    // Stop and save the recording.
     g_quit = true;
     if (queue)
         AudioQueueDispose(queue, true);

@@ -1,13 +1,6 @@
-/*
- * slp_receiver: see slp_receiver.h. Behaviour follows docs/SEED_LINK_PROTOCOL.md section 3.
- */
 #include "slp_receiver.h"
 
 #include <string.h>
-
-#define HELLO_PERIOD_MS     500
-#define HEARTBEAT_PERIOD_MS 1000
-#define LINK_TIMEOUT_MS     3000
 
 static void send(slp_receiver_t *r, uint8_t type, const uint8_t *p, size_t len) {
     uint8_t wire[SLP_MAX_ENCODED];
@@ -51,7 +44,7 @@ static void set_link(slp_receiver_t *r, bool up) {
     if (r->cfg.on_link) r->cfg.on_link(r->cfg.ctx, up);
 }
 
-// State frames inside a snapshot are counted, so SNAPSHOT_END can confirm completeness.
+// Counted so that SNAPSHOT_END can confirm completeness.
 static void state_frame(slp_receiver_t *r) {
     if (r->in_snapshot && r->snap_frames < 255) r->snap_frames++;
 }
@@ -62,7 +55,7 @@ static void handle(slp_receiver_t *r, const slp_frame_t *f) {
     case SLP_HELLO: {
         slp_hello_t h;
         if (!slp_hello_unpack(f->payload, f->len, &h) || h.role != SLP_ROLE_UI) return;
-        // Answer each new ESP32 boot once (it may have missed our HELLOs while it booted).
+        // Once per ESP32 boot: it may have missed our HELLOs while it booted.
         if (!r->peer_known || h.boot_id != r->peer_boot_id) send_hello(r);
         r->peer_known = true;
         r->peer_boot_id = h.boot_id;
@@ -127,7 +120,6 @@ static void handle(slp_receiver_t *r, const slp_frame_t *f) {
     case SLP_SNAPSHOT_END: {
         slp_snapshot_t s;
         if (!slp_snapshot_unpack(f->payload, f->len, &s)) return;
-        // Complete only if BEGIN was seen and every state frame between them arrived.
         if (r->in_snapshot && s.snapshot_id == r->snap_id && s.reason == r->snap_frames) r->applied_snapshot = s.snapshot_id;
         r->in_snapshot = false;
         return;
@@ -139,7 +131,7 @@ static void handle(slp_receiver_t *r, const slp_frame_t *f) {
             ack(r, f, SLP_ERR_NO_MEMORY);
             return;
         }
-        // The staging buffer is about to be overwritten: it no longer holds a stored model.
+        // The staging buffer is about to be overwritten.
         r->stored_valid = false;
         r->up_active = true;
         r->up_transfer = b.transfer_id;
@@ -191,7 +183,6 @@ void slp_rx_feed(slp_receiver_t *r, const uint8_t *data, size_t len) {
     for (size_t i = 0; i < len; i++) {
         if (!slp_decoder_push(&r->dec, data[i], &f)) continue;
         r->last_rx_ms = r->cfg.now_ms(r->cfg.ctx);
-        // Any valid frame from a known ESP32 boot means the link is back.
         if (f.type != SLP_HELLO && r->peer_known) set_link(r, true);
         handle(r, &f);
     }
@@ -199,17 +190,17 @@ void slp_rx_feed(slp_receiver_t *r, const uint8_t *data, size_t len) {
 
 void slp_rx_poll(slp_receiver_t *r) {
     const uint32_t now = r->cfg.now_ms(r->cfg.ctx);
-    // Link loss: keep the current sound (never jump to defaults), announce ourselves again.
-    if (r->peer_heard && now - r->last_rx_ms > LINK_TIMEOUT_MS) set_link(r, false);
+    // On link loss keep the current sound; never jump to defaults.
+    if (r->peer_heard && now - r->last_rx_ms > SLP_LINK_TIMEOUT_MS) set_link(r, false);
     if (!r->peer_heard && (int32_t)(now - r->next_hello_ms) >= 0) {
         send_hello(r);
-        r->next_hello_ms = now + HELLO_PERIOD_MS;
+        r->next_hello_ms = now + SLP_HELLO_PERIOD_MS;
     }
     if ((int32_t)(now - r->next_heartbeat_ms) >= 0) {
         const slp_heartbeat_t hb = { now, r->dec.frames_ok, slp_decoder_errors(&r->dec) };
         uint8_t p[12];
         send(r, SLP_HEARTBEAT, p, slp_heartbeat_pack(&hb, p, sizeof(p)));
-        r->next_heartbeat_ms = now + HEARTBEAT_PERIOD_MS;
+        r->next_heartbeat_ms = now + SLP_HEARTBEAT_PERIOD_MS;
     }
 }
 

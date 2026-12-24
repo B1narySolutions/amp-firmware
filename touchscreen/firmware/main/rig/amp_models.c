@@ -11,17 +11,16 @@
 static const char *TAG = "amp_models";
 
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
-// Both lists live in PSRAM (about 4 KB; internal RAM is reserved for what must be there).
+// In PSRAM: internal RAM is reserved for what must be there.
 static amp_model_t *s_builtin;            // SEED_LINK_MAX_BUILTINS entries
-static int s_builtin_count = -1;          // -1 until amp_models_init() fills in the compiled-in list
+static int s_builtin_count = -1;          // -1 until amp_models_init()
 static amp_model_t *s_sd;                 // AMP_MODELS_MAX_SD entries
 static int s_sd_count;
 static uint32_t s_version = 1;
-static uint32_t s_seed_version;           // seed_link's builtins version we last copied
+static uint32_t s_seed_version;
 
 static int count_unlocked(void) { return s_builtin_count < 0 ? 0 : s_builtin_count; }
 
-// Compiled-in built-ins (ui_effects_data.c mirrors the Seed's amps.json order).
 void amp_models_init(void) {
     if (s_builtin) return;
     s_builtin = heap_caps_calloc(SEED_LINK_MAX_BUILTINS, sizeof(amp_model_t), MALLOC_CAP_SPIRAM);
@@ -93,8 +92,8 @@ void amp_models_sync_from_seed(void) {
     if (version == s_seed_version || n == 0 || !s_builtin) return;
     s_seed_version = version;
 
-    // The Seed is the authority on what it can run. Keep the compiled-in description when the
-    // Seed's id matches one we know; the Seed only sends names.
+    // The Seed only sends names, so keep the compiled-in
+    // description when its id matches one we know.
     portENTER_CRITICAL(&s_mux);
     amp_model_t next[SEED_LINK_MAX_BUILTINS];
     for (int i = 0; i < n; i++) {

@@ -3,13 +3,12 @@
 #include "ui_theme.h"
 #include "ui_main.h"
 
-// Reorder interaction: the rail scrolls horizontally, so a plain swipe across chips scrolls it.
-// Holding a chip (LVGL long-press, 400 ms) picks it up: the rail stops scrolling, the chip
-// follows the finger to a new slot, and dragging near either edge auto-scrolls the rail.
+// A plain swipe across chips scrolls the rail. A long-press (LVGL's 400 ms) picks a chip up, and
+// dragging it near either edge auto-scrolls.
 #define EDGE_SCROLL_ZONE_PX 56
 #define EDGE_SCROLL_STEP_PX 14
 
-// Child layout, relied on by ui_effect_chip_refresh(): tag(0), label(1), row(2) -> dot, state
+// In creation order: ui_effect_chip_refresh() looks children up by these.
 enum { CHILD_TAG, CHILD_LABEL, CHILD_ROW };
 
 static bool s_dragging;
@@ -36,7 +35,7 @@ static void drag_to(lv_obj_t *chip, const lv_point_t *p) {
     uint32_t n = lv_obj_get_child_cnt(rail);
     for (uint32_t i = 0; i < n; i++) {
         lv_obj_t *sib = lv_obj_get_child(rail, i);
-        if (sib == chip || !lv_obj_has_flag(sib, UI_CHIP_FLAG)) continue; // skip the "+" button
+        if (sib == chip || !lv_obj_has_flag(sib, UI_CHIP_FLAG)) continue; // the "+" button
         lv_area_t a;
         lv_obj_get_coords(sib, &a);
         if (p->x >= a.x1 && p->x <= a.x2) {
@@ -97,10 +96,9 @@ lv_obj_t *ui_effect_chip_create(lv_obj_t *parent, uint8_t fx_index) {
     lv_obj_set_style_border_color(chip, UI_COLOR_BORDER, 0);
     lv_obj_set_style_pad_all(chip, 0, 0);
     lv_obj_clear_flag(chip, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_flag(chip, LV_OBJ_FLAG_CLICKABLE | UI_CHIP_FLAG); // CLICKABLE is the lv_obj default in LVGL 9; kept explicit
+    lv_obj_add_flag(chip, LV_OBJ_FLAG_CLICKABLE | UI_CHIP_FLAG);
     lv_obj_set_user_data(chip, (void *)(uintptr_t)fx_index);
 
-    // Top-left tag: a drag-handle glyph for movable chips, "IR" on the pinned CAB.
     lv_obj_t *tag = lv_label_create(chip);
     lv_label_set_text(tag, def->fixed ? "IR" : LV_SYMBOL_LIST);
     lv_obj_set_style_text_color(tag, UI_COLOR_GLYPH, 0);
@@ -125,7 +123,7 @@ lv_obj_t *ui_effect_chip_create(lv_obj_t *parent, uint8_t fx_index) {
     lv_obj_set_size(dot, 7, 7);
     lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
-    lv_obj_remove_flag(dot, LV_OBJ_FLAG_CLICKABLE); // plain lv_obj is clickable by default; don't swallow chip taps
+    lv_obj_remove_flag(dot, LV_OBJ_FLAG_CLICKABLE); // a plain lv_obj is clickable by default; don't swallow chip taps
 
     lv_obj_t *state_text = lv_label_create(row);
     lv_obj_set_style_text_font(state_text, &lv_font_montserrat_12, 0);

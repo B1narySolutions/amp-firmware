@@ -9,7 +9,7 @@
 
 static const char *TAG = "rig";
 
-// Defaults match the UI before any preset or saved rig is loaded.
+// Matches the UI before any preset or saved rig is loaded.
 static rig_t s_rig = {
     .chain = { FX_GATE, FX_COMP, FX_DRIVE, FX_AMP, FX_CHORUS, FX_DELAY, FX_REVERB },
     .chain_len = 7,
@@ -17,15 +17,13 @@ static rig_t s_rig = {
     .master_volume = 63,
 };
 
-// Guards s_rig, g_knob_values writes and the dirty state. Held only for a few loads and stores.
+// Guards s_rig, g_knob_values writes and the dirty state.
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static uint32_t s_dirty;
 static uint64_t s_knob_dirty;
 static void (*s_notify)(void);
 static rig_observer_t s_observer;
 
-// Burst logger: every change restarts a short timer; when changes stop, one line describes
-// the difference from the last logged state.
 #define LOG_QUIET_US (250 * 1000)
 static esp_timer_handle_t s_log_timer;
 static rig_full_t s_logged;
@@ -51,7 +49,7 @@ void rig_knob_name(uint8_t fx, uint8_t knob, char *buf, size_t len) {
     }
 }
 
-// Runs after a change has been committed (outside the critical section).
+// Runs outside the critical section.
 static void changed(uint32_t dirty, rig_src_t src) {
     taskENTER_CRITICAL(&s_mux);
     s_burst_changes++;
@@ -204,9 +202,6 @@ uint32_t rig_take_dirty(uint64_t *knob_mask) {
 void rig_set_notify(void (*fn)(void)) { s_notify = fn; }
 void rig_set_observer(rig_observer_t cb) { s_observer = cb; }
 
-// ---------------------------------------------------------------------------------------------
-// Burst logger
-
 typedef struct {
     char buf[384];
     size_t n;
@@ -220,7 +215,7 @@ static void add(line_t *l, const char *fmt, ...) {
     int w = vsnprintf(l->buf + l->n, sizeof(l->buf) - l->n, fmt, ap);
     va_end(ap);
     if (w > 0) l->n += (size_t)w;
-    if (l->n >= sizeof(l->buf)) l->n = sizeof(l->buf) - 1; // truncated
+    if (l->n >= sizeof(l->buf)) l->n = sizeof(l->buf) - 1;
 }
 
 static void log_burst(void *arg) {

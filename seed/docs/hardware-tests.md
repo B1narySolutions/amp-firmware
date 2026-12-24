@@ -6,8 +6,8 @@ recordings.
 
 > **Still for the rev 1 audio board.** On rev 2 the line out is J5, the knob
 > checks read `5V_SENSE` and `HP_DETECT`, and the test firmware plays without
-> checking that +5V is up, so never run it on USB alone: that drives the
-> unpowered headphone amp past its rating.
+> checking that +5V is up, which can damage the headphone amp. So the command
+> refuses to run without `BOARD=rev1`.
 
 ## Setup
 
@@ -18,7 +18,7 @@ recordings.
 3. Run:
 
    ```sh
-   make hwtest LABEL=rev1-board1 NOTES="bench supply, laptop on battery"
+   make hwtest BOARD=rev1 LABEL=rev1-board1 NOTES="bench supply, laptop on battery"
    ```
 
 That's all. The run takes about two minutes:
@@ -87,8 +87,8 @@ Each run's folder holds:
 - `results.json`: every measurement, for comparing runs or boards
 - `*.png`: the noise spectrum, frequency response, impulse response and
   linearity plots
-- `captures/`: every stimulus and recording as 32-bit float WAVs, which open
-  in Audacity. Git ignores this folder; keep the reports in the repository
+- captures: every stimulus and recording as 32-bit float WAVs, which open
+  in Audacity. Git ignores their folder; keep the reports in the repository
   and the captures elsewhere.
 
 ## How it works

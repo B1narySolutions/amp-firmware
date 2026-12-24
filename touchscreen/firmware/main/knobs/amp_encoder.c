@@ -38,7 +38,7 @@ bool amp_encoder_turn(unsigned encoder, int32_t delta) {
         return false;
     if (!delta)
         return true;
-    // Percent per detent: 1 % took about five turns for the full range.
+    // At 1 % per detent the full range took about five turns.
     delta *= encoder == 0 ? CONFIG_KNOBS_MASTER_STEP : CONFIG_KNOBS_PARAMETER_STEP;
     if (delta > 100)
         delta = 100;
@@ -54,7 +54,7 @@ bool amp_encoder_press(unsigned encoder) {
     if (encoder > 1)
         return false;
     if (encoder == 1)
-        return true; /* Only the master button has an action. */
+        return true;
     input_t event = {.encoder = 0, .press = true};
     return enqueue(event);
 }

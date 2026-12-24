@@ -8,7 +8,6 @@ int32_t qt_encoder_detents(const uint8_t bytes[4], bool reverse) {
     int64_t value = raw >= 0x80000000u ? (int64_t)raw - 0x100000000LL : (int64_t)raw;
     if (reverse)
         value = -value;
-    /* One full control sweep is enough even after a very large accumulated delta. */
     if (value > 100)
         value = 100;
     if (value < -100)

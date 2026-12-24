@@ -1,6 +1,4 @@
 #!/bin/bash
-# Download the amp captures listed in models/amps.json and extract their
-# existing A2-Lite models. convert_a2.py does the extraction and validation.
 # T3K: local use permitted; redistribution requires author permission.
 set -euo pipefail
 

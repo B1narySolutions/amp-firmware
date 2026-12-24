@@ -1,8 +1,3 @@
-// Host tests for the tuner's pitch detector: every guitar string and fret range within 1 cent,
-// detuned notes read as detuned, a weak fundamental without an octave error, inharmonic strings
-// read steadily and a little sharp as other tuners read them, a decaying pluck with noise, a change
-// of string, the Seed's 48014.3 Hz clock, silence and noise as no note, the level, and the cost.
-// Build and run: bash seed-dsp/test.sh
 #include "tuner.h"
 
 #include <algorithm>
@@ -34,7 +29,7 @@ static double Cents(double hz, double ref) { return 1200.0 * std::log2(hz / ref)
 struct Pluck {
     double f = 110, inharm = 0, decay_s = 1e9, noise_db = -200, level = 0.3;
     int partials = 12;
-    float fundamental = 1.0f; // relative level of the first partial
+    float fundamental = 1.0f;
 };
 
 static std::vector<float> Synth(const Pluck &p, double seconds, unsigned seed = 1, double fs = kFs) {
@@ -57,7 +52,6 @@ static std::vector<float> Synth(const Pluck &p, double seconds, unsigned seed = 
     return v;
 }
 
-// Feeds `sig` in 48-sample blocks and estimates every `every` blocks after `warmup` seconds.
 static std::vector<tuner::Detector::Result> Run(tuner::Detector &d, const std::vector<float> &sig, double warmup = 0.05,
                                                  int every = 50) {
     std::vector<tuner::Detector::Result> out;
@@ -71,10 +65,9 @@ static std::vector<tuner::Detector::Result> Run(tuner::Detector &d, const std::v
     return out;
 }
 
-static tuner::Detector g_d; // about 13 KB: static, as on the Seed
+static tuner::Detector g_d;
 
-// Worst error in cents over the settled estimates (from `skip` on: Run() estimates every 50 ms
-// from 100 ms after the start, so 2 skips up to 200 ms); counts estimates without a pitch.
+// Run() estimates every 50 ms from 100 ms after the start, so 2 skips up to 200 ms.
 static double WorstCents(const std::vector<tuner::Detector::Result> &rs, double ref, int &missing, size_t skip = 2) {
     double worst = 0;
     missing = 0;
@@ -90,7 +83,6 @@ static double WorstCents(const std::vector<tuner::Detector::Result> &rs, double 
 }
 
 static void TestStrings() {
-    // Standard tuning, drop D, a 7-string's low B, drop A, and up the neck to the 24th fret.
     const struct {
         const char *name;
         double hz;
@@ -114,7 +106,6 @@ static void TestStrings() {
 }
 
 static void TestDetuned() {
-    // The reading follows the string, not the nearest note.
     for (double cents : {-45.0, -20.0, -5.0, -1.0, 1.0, 5.0, 20.0, 45.0}) {
         for (double base : {82.407, 246.942}) {
             Pluck p;
@@ -128,7 +119,6 @@ static void TestDetuned() {
 }
 
 static void TestWeakFundamental() {
-    // A bridge pickup's low E: the fundamental well under the second harmonic. No octave error.
     for (float fund : {0.5f, 0.25f, 0.1f}) {
         Pluck p;
         p.f = 82.407;
@@ -142,11 +132,9 @@ static void TestWeakFundamental() {
 }
 
 static void TestInharmonic() {
-    // Real strings: the partials run sharp (wound low strings and the plain G, B about 1e-4). Like
-    // other tuners, the detector reads the whole waveform, so a little above the fundamental alone,
-    // by no more than an inharmonic string's partials pull it. Its reading wanders a little: with
-    // its partials out of step the waveform keeps changing shape, as other tuners see too; the
-    // touchscreen's median and needle easing smooth it, well inside the +-3 cent zone.
+    // Real strings' partials run sharp, so the detector, which reads the whole waveform, reads a
+    // little above the fundamental alone. Its reading wanders as the partials drift out of step;
+    // the touchscreen's median and needle easing smooth that, well inside the +-3 cent zone.
     for (double b : {5e-5, 1e-4, 3e-4}) {
         Pluck p;
         p.f = 82.407;
@@ -187,7 +175,6 @@ static void TestClock() {
 }
 
 static void TestPluck() {
-    // A plucked high E decaying over 2 s with noise 50 dB down: a steady reading while it rings.
     Pluck p;
     p.f = 329.628;
     p.decay_s = 1.2;
@@ -207,8 +194,6 @@ static void TestPluck() {
 }
 
 static void TestNoteChange() {
-    // E2 for 0.5 s, then straight to A2 (as when moving to the next string): every reading is within
-    // a semitone of the note sounding, and within 1 cent from 200 ms after the change.
     Pluck e, a;
     e.f = 82.407;
     a.f = 110.0;
@@ -222,7 +207,7 @@ static void TestNoteChange() {
         g_d.Push(sig.data() + s, kBlock);
         const double t = (s + kBlock) / double(kFs);
         if (t < 0.1 || (s / kBlock) % 10 != 0)
-            continue; // every 10 ms
+            continue;
         const auto r = g_d.Estimate();
         const double change = 0.5, since = t - change;
         // The frame is 48 ms long: while it spans the change, either note may be read.
@@ -245,7 +230,6 @@ static void TestNoteChange() {
 }
 
 static void TestNoNote() {
-    // Silence and plain noise are no note, whatever their level.
     std::vector<float> silence(48000, 0.0f);
     for (const auto &r : Run(g_d, silence))
         CHECK(r.hz == 0 && r.level_db <= -119, "silence: %.1f Hz at %.1f dB", r.hz, r.level_db);
@@ -258,13 +242,11 @@ static void TestNoNote() {
     for (const auto &r : Run(g_d, noise))
         pitched += r.hz > 0;
     CHECK(pitched == 0, "white noise: %d estimates reported a pitch", pitched);
-    // Under the level gate (-75 dBFS).
     Pluck quiet;
     quiet.f = 110;
     quiet.level = 0.00005;
     for (const auto &r : Run(g_d, Synth(quiet, 0.4)))
         CHECK(r.hz == 0 && r.level_db < -75, "a note at %.1f dBFS: reported %.1f Hz", r.level_db, r.hz);
-    // Just over it, as a guitar's tail on the amp board: still read.
     Pluck tail;
     tail.f = 110;
     tail.level = 0.0008;
@@ -287,7 +269,6 @@ static void TestLevel() {
 }
 
 static void TestStartup() {
-    // No reading until 48 ms of input have arrived; then one at once.
     g_d.Reset();
     std::vector<float> v(48 * 60);
     for (size_t i = 0; i < v.size(); ++i)

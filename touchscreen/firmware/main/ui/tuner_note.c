@@ -21,7 +21,7 @@ void tuner_smooth_reset(tuner_smooth_t *s) { memset(s, 0, sizeof(*s)); }
 static float median(const tuner_smooth_t *s) {
     float v[TUNER_HISTORY];
     memcpy(v, s->hist, sizeof(v[0]) * (size_t)s->n);
-    for (int i = 1; i < s->n; i++) { // insertion sort: five values at most
+    for (int i = 1; i < s->n; i++) {
         const float x = v[i];
         int j = i - 1;
         while (j >= 0 && v[j] > x) {
@@ -58,7 +58,6 @@ void tuner_smooth_view(const tuner_smooth_t *s, uint32_t now_ms, tuner_view_t *o
 
 void tuner_smooth_feed(tuner_smooth_t *s, float hz, uint32_t now_ms, tuner_view_t *out) {
     if (hz > 0) {
-        // A different note: forget the old one's readings.
         if (s->n && fabsf(1200.0f * log2f(hz / median(s))) > 70.0f) s->n = s->pos = 0;
         s->hist[s->pos] = hz;
         s->pos = (s->pos + 1) % TUNER_HISTORY;
@@ -68,7 +67,7 @@ void tuner_smooth_feed(tuner_smooth_t *s, float hz, uint32_t now_ms, tuner_view_
         float cents;
         const int midi = tuner_nearest(median(s), &cents);
         if (!s->showing || midi != s->midi_shown) {
-            s->midi_shown = midi; // a new note: the needle starts where it is, not mid-swing
+            s->midi_shown = midi; // the needle starts where the new note is, not mid-swing
             s->cents_shown = cents;
         } else {
             s->cents_shown += (cents - s->cents_shown) / 3.0f;

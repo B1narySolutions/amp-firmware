@@ -1,12 +1,8 @@
-/*
- * Waveshare ESP32-S3-Touch-LCD-7B bring-up.
- *
- * Pins, RGB timings, the touch reset sequence and the IO-expander register map all come from
- * Waveshare's official ESP-IDF example for this exact board:
- *   https://github.com/waveshareteam/ESP32-S3-Touch-LCD-7B  (examples/ESP-IDF/17_lvgl_v9_demo)
- * The LVGL wiring uses the same esp_lvgl_adapter component that example uses.
- */
+// Pins, RGB timings, the touch reset sequence and the IO-expander register map come from Waveshare's
+// ESP-IDF example for this exact board:
+// https://github.com/waveshareteam/ESP32-S3-Touch-LCD-7B  (examples/ESP-IDF/17_lvgl_v9_demo)
 #include "board_init.h"
+#include "board_pins.h"
 #include "io_expander.h"
 
 #include "driver/gpio.h"
@@ -22,14 +18,10 @@
 
 static const char *TAG = "board";
 
-#define PIN_I2C_SDA   GPIO_NUM_8
-#define PIN_I2C_SCL   GPIO_NUM_9
-#define PIN_TP_INT    GPIO_NUM_4
-
-#define PIN_HSYNC     GPIO_NUM_46
-#define PIN_VSYNC     GPIO_NUM_3
-#define PIN_DE        GPIO_NUM_5
-#define PIN_PCLK      GPIO_NUM_7
+// board_init() draws in DOUBLE_DIRECT mode, which is only stable with these.
+#if !CONFIG_LCD_RGB_ISR_IRAM_SAFE || !CONFIG_LCD_RGB_RESTART_IN_VSYNC
+#error "sdkconfig is older than sdkconfig.defaults: delete firmware/sdkconfig and build again"
+#endif
 
 #define LCD_PCLK_HZ   (24 * 1000 * 1000)
 #define LCD_HPW       162
@@ -41,7 +33,7 @@ static const char *TAG = "board";
 
 static i2c_master_bus_handle_t s_i2c_bus;
 static esp_lcd_panel_handle_t s_panel;
-static uint8_t s_backlight_pct = 100; // full brightness; the panel reads dim below this
+static uint8_t s_backlight_pct = 100;
 
 static void init_i2c(void) {
     i2c_master_bus_config_t cfg = {
@@ -83,11 +75,7 @@ static esp_lcd_panel_handle_t init_rgb_panel(uint8_t num_fbs) {
         .de_gpio_num = PIN_DE,
         .pclk_gpio_num = PIN_PCLK,
         .disp_gpio_num = -1,
-        .data_gpio_nums = {
-            14, 38, 18, 17, 10,     // D0-D4: blue
-            39, 0, 45, 48, 47, 21,  // D5-D10: green
-            1, 2, 42, 41, 40,       // D11-D15: red
-        },
+        .data_gpio_nums = { PINS_LCD_BLUE, PINS_LCD_GREEN, PINS_LCD_RED },
         .flags.fb_in_psram = 1,
     };
     esp_lcd_panel_handle_t panel = NULL;
@@ -141,7 +129,7 @@ lv_display_t *board_init(void) {
     // because the S3 has no DMA2D: ~48 ms of a ~50 ms frame, pinning core 0 at ~98 % while a
     // finger is dragging. DOUBLE_DIRECT needs the IRAM-safe RGB ISR, 30-line bounce buffers
     // and restart-in-VSYNC (sdkconfig.defaults) - without them the panel shifted, showed
-    // static, tore and sometimes went black. See docs/HANDOFF.md.
+    // static, tore and sometimes went black.
     const esp_lv_adapter_tear_avoid_mode_t tear = ESP_LV_ADAPTER_TEAR_AVOID_MODE_DOUBLE_DIRECT;
 
     init_i2c();
@@ -192,7 +180,7 @@ esp_err_t board_restart_rgb(void) { return s_panel ? esp_lcd_rgb_panel_restart(s
 void board_lvgl_unlock(void) { esp_lv_adapter_unlock(); }
 
 void board_set_backlight_pct(uint8_t pct) {
-    if (pct < 10) pct = 10; // never let the user black the screen out completely
+    if (pct < 10) pct = 10;
     s_backlight_pct = pct;
     io_expander_set_backlight(pct);
 }

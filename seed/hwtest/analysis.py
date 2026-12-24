@@ -1,13 +1,7 @@
-"""Signal generation and measurement for the hardware tests.
-
-Pure numpy, so it runs the same against the board and the simulated device.
-
-Levels are in dBFS where a full-scale sine is 0 dBFS (AES17): a sine's level
-is 20 log10(peak), and noise is 20 log10(rms * sqrt(2)). The board's input
-and output share one sample clock, so a tone's frequency in the recording is
-exactly the one played, and a least-squares fit at that frequency separates
-it from noise and distortion without windowing.
-"""
+"""Levels are in dBFS where a full-scale sine is 0 dBFS (AES17): a sine's level is 20 log10(peak),
+and noise is 20 log10(rms * sqrt(2)). The board's input and output share one sample clock, so a
+tone's frequency in the recording is exactly the one played, and a least-squares fit at that
+frequency separates it from noise and distortion without windowing."""
 
 import numpy as np
 
@@ -23,9 +17,6 @@ def rms_dbfs(rms):
     return db(rms * np.sqrt(2.0))
 
 
-# Stimuli. Each returns float32 frames, shape (n, 2): left, right.
-
-
 def stereo(mono, channels=(True, True)):
     out = np.zeros((len(mono), 2), dtype=np.float32)
     for ch, on in enumerate(channels):
@@ -35,7 +26,6 @@ def stereo(mono, channels=(True, True)):
 
 
 def fade(x, seconds=0.01):
-    """Raised-cosine fade in and out, so a tone starts without a click."""
     n = min(int(seconds * FS), len(x) // 2)
     if n:
         ramp = 0.5 - 0.5 * np.cos(np.linspace(0.0, np.pi, n))
@@ -55,15 +45,11 @@ def silence(seconds):
 
 
 def log_sweep(f0, f1, dbfs, seconds):
-    """Exponential sine sweep (Farina)."""
     n = int(seconds * FS)
     t = np.arange(n) / FS
     k = np.log(f1 / f0)
     phase = 2 * np.pi * f0 * seconds / k * (np.exp(t * k / seconds) - 1.0)
     return fade(10 ** (dbfs / 20.0) * np.sin(phase), 0.05)
-
-
-# Spectra and band-limited levels.
 
 
 def a_weighting(f):
@@ -74,7 +60,6 @@ def a_weighting(f):
 
 
 def band_rms(x, band=AUDIO_BAND, weighted=False):
-    """RMS of x within band, from a Hann-windowed periodogram."""
     x = np.asarray(x, dtype=float)
     x = x - x.mean()
     n = len(x)
@@ -111,7 +96,6 @@ def averaged_spectrum(x, size=16384):
 
 
 def find_spurs(freqs, level_db, threshold_db=12.0, count=8, band=AUDIO_BAND):
-    """Peaks that stand above the local noise floor: hum, regulators, clocks."""
     floor = np.empty_like(level_db)
     half = 32
     for i in range(len(level_db)):
@@ -127,7 +111,6 @@ def find_spurs(freqs, level_db, threshold_db=12.0, count=8, band=AUDIO_BAND):
 
 
 def mains_hum(freqs, level_db):
-    """Strongest line at 50 or 60 Hz and their harmonics up to 1 kHz."""
     best = {"freq_hz": None, "level_dbfs": -200.0}
     for mains in (50.0, 60.0):
         for k in range(1, int(1000 // mains) + 1):
@@ -138,13 +121,9 @@ def mains_hum(freqs, level_db):
     return best
 
 
-# Tone measurements.
-
-
 def fit_tone(x, freq, harmonics=1):
-    """Least-squares fit of DC plus the tone and its harmonics. Returns the
-    peak amplitude of each harmonic (index 0 is the fundamental), the fitted
-    signal, and the residual."""
+    """Returns the peak amplitude of each harmonic (index 0 is the fundamental), the fitted signal,
+    and the residual."""
     x = np.asarray(x, dtype=float)
     t = np.arange(len(x)) / FS
     columns = [np.ones_like(t)]
@@ -159,7 +138,6 @@ def fit_tone(x, freq, harmonics=1):
 
 
 def tone_metrics(x, freq):
-    """Level, gain-independent THD+N and THD of a recorded tone."""
     amplitudes, _, residual = fit_tone(x, freq, harmonics=1)
     level = amplitudes[0]
     harmonic_amps, _, _ = fit_tone(x, freq, harmonics=10)
@@ -180,12 +158,7 @@ def settled(x, skip_seconds=0.05):
     return x[n : len(x) - n]
 
 
-# Sweep measurements.
-
-
 def impulse_response(played, recorded):
-    """Deconvolves the recording by the stimulus (both mono), regularized
-    outside the sweep's band."""
     n = 1 << int(np.ceil(np.log2(len(played) + len(recorded))))
     p = np.fft.rfft(played, n)
     r = np.fft.rfft(recorded, n)
@@ -195,7 +168,6 @@ def impulse_response(played, recorded):
 
 
 def latency_and_polarity(ir):
-    """Delay to the impulse response's peak, with parabolic interpolation."""
     peak = int(np.argmax(np.abs(ir[: len(ir) // 2])))
     y0, y1, y2 = np.abs(ir[peak - 1 : peak + 2]) if peak > 0 else (0.0, abs(ir[peak]), 0.0)
     denom = y0 - 2 * y1 + y2
@@ -204,9 +176,7 @@ def latency_and_polarity(ir):
 
 
 def frequency_response(ir, latency_samples, size=65536):
-    """Magnitude response from a window of the impulse response starting just
-    before its peak, normalized to 0 dB at 1 kHz. Long enough to resolve the
-    coupling capacitors' high-pass corners."""
+    """The window is long enough to resolve the coupling capacitors' high-pass corners."""
     start = max(int(latency_samples) - 256, 0)
     segment = ir[start : start + size].copy()
     taper = int(0.1 * len(segment))
@@ -219,7 +189,6 @@ def frequency_response(ir, latency_samples, size=65536):
 
 
 def smooth_octave(f, mag, fraction=12):
-    """1/fraction-octave smoothing of a dB magnitude curve, for plots and corners."""
     out = np.empty_like(mag)
     factor = 2 ** (0.5 / fraction)
     power = 10 ** (mag / 10)
@@ -237,7 +206,6 @@ def response_summary(f, mag_smoothed):
         return float(mag_smoothed[sel].min()), float(mag_smoothed[sel].max())
 
     def corner(direction):
-        # Walk out from 1 kHz until the response falls 3 dB.
         i = int(np.searchsorted(f, 1000.0))
         step = -1 if direction == "low" else 1
         while 0 < i < len(f) - 1 and mag_smoothed[i] > -3.0 and 5.0 < f[i] < 23900.0:
@@ -249,12 +217,8 @@ def response_summary(f, mag_smoothed):
     return {"low_corner_hz": corner("low"), "high_corner_hz": corner("high"), "dev_20_20k_db": [round(lo20, 2), round(hi20, 2)], "dev_40_15k_db": [round(lo40, 2), round(hi40, 2)]}
 
 
-# Continuity: dropped, repeated or corrupted samples.
-
-
 def find_glitches(x, freq, threshold_dbfs=-60.0):
-    """Fits the tone and its harmonics over the whole recording; a dropout or
-    a repeated block leaves a burst in the residual far above the noise."""
+    """A dropout or a repeated block leaves a burst in the residual far above the noise."""
     _, _, residual = fit_tone(x, freq, harmonics=10)
     noise = np.std(residual)
     threshold = max(10 ** (threshold_dbfs / 20.0), 8.0 * noise)

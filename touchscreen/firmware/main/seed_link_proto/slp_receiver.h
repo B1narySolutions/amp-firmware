@@ -1,12 +1,6 @@
 /*
- * slp_receiver: the Seed's side of the link protocol, ready to drop into the Seed firmware.
- * Pure C99 on top of seed_link_proto.c, no allocation, no libDaisy dependency; the Seed only
- * supplies a UART write function, a millisecond clock and the hooks below. The ESP32 firmware
- * doesn't compile this file; tests/host/test_receiver.c runs it against the real encoder.
- *
- * Threading: call everything from the Seed's main loop. Never from the audio callback, and not
- * from the UART DMA callback either: that callback should only copy bytes into a ring buffer
- * that the main loop hands to slp_rx_feed(). See docs/SEED_INTEGRATION_GUIDE.md.
+ * Call everything from the Seed's main loop, not from the UART DMA callback: that should only copy
+ * bytes into a ring buffer that the main loop hands to slp_rx_feed().
  */
 #ifndef SLP_RECEIVER_H
 #define SLP_RECEIVER_H
@@ -18,39 +12,36 @@ extern "C" {
 #endif
 
 typedef struct {
-    // Required.
-    void (*send)(void *ctx, const uint8_t *bytes, size_t len); // write to the UART (may block briefly)
-    uint32_t (*now_ms)(void *ctx);                              // monotonic milliseconds
-    void *ctx;                                                  // passed back to every callback
+    void (*send)(void *ctx, const uint8_t *bytes, size_t len); // may block briefly
+    uint32_t (*now_ms)(void *ctx);
+    void *ctx;
 
-    // Identity, sent in HELLO.
-    uint32_t boot_id;               // random per boot (e.g. from the RNG or a timer at startup)
+    uint32_t boot_id;               // random per boot
     const char *fw_version;
-    uint32_t sample_rate_hz;        // 48000
-    uint16_t block_size;            // 48
-    const slp_builtin_t *builtins;  // the built-in amps in AmpId order (id + name)
+    uint32_t sample_rate_hz;
+    uint16_t block_size;
+    const slp_builtin_t *builtins;  // in AmpId order
     uint8_t builtin_count;
-    uint8_t role;                   // SLP_ROLE_SEED (0 means SLP_ROLE_SEED)
+    uint8_t role;                   // 0 means SLP_ROLE_SEED
 
     // Uploaded models are received into this buffer (at least 7484 bytes for A2-Lite). It is a
     // staging buffer: the next upload overwrites it, so on_select_model must copy the weights
-    // into the buffer the engine runs from (while audio is stopped). NULL = refuse uploads.
+    // into the buffer the engine runs from. NULL = refuse uploads.
     uint8_t *model_buf;
     uint32_t model_buf_size;
 
-    // Hooks, called from slp_rx_feed() as frames arrive. Any may be NULL.
+    // Called from slp_rx_feed(). Any may be NULL.
     void (*on_param)(void *ctx, uint16_t id, int16_t value);      // UI units, knobs 0..100
     void (*on_fx)(void *ctx, uint8_t fx, bool on, uint8_t model);  // SLP_FX_*
     void (*on_chain)(void *ctx, const uint8_t *fx, uint8_t len);   // CAB is implied last
     void (*on_master)(void *ctx, uint8_t volume, bool muted);      // mute must apply at once
     // weights: the received model when m->kind is SLP_MODEL_UPLOADED and it was stored with
-    // that CRC32; NULL if the Seed doesn't hold it (report SLP_STATUS_MODEL_FAILED; the ESP32
-    // then uploads it again). Load models with audio stopped.
+    // that CRC32; NULL if the Seed doesn't hold it: keep the current model, and the ESP32
+    // selects it again once it has uploaded it.
     void (*on_select_model)(void *ctx, const slp_select_model_t *m, const uint8_t *weights);
-    void (*on_link)(void *ctx, bool up);                          // the ESP32 appeared / went silent
+    void (*on_link)(void *ctx, bool up);
 #ifdef SLP_RX_TUNER
-    // The tuner page opened, closed, or repeated its state (each second while open). Built only
-    // with SLP_RX_TUNER, so a Seed without a tuner keeps the receiver it had.
+    // Repeated each second while the tuner page is open.
     void (*on_tuner)(void *ctx, bool on, bool mute);
 #endif
 } slp_rx_config_t;
@@ -73,12 +64,11 @@ typedef struct {
 } slp_receiver_t;
 
 void slp_rx_init(slp_receiver_t *r, const slp_rx_config_t *cfg);
-// Received UART bytes (main loop). Decodes frames, answers, and calls the hooks.
 void slp_rx_feed(slp_receiver_t *r, const uint8_t *data, size_t len);
-// Call every main-loop pass: HELLO until the ESP32 is heard, HEARTBEAT at 1 Hz, link timeout.
+// Call on every main-loop pass.
 void slp_rx_poll(slp_receiver_t *r);
-// Telemetry for the ESP32: STATUS at about 2 Hz, METERS at about 30 Hz. STATUS's
-// applied_snapshot_id is filled in from the receiver's own record.
+// STATUS at about 2 Hz, METERS at about 30 Hz. applied_snapshot_id
+// is filled in from the receiver's own record.
 void slp_rx_send_status(slp_receiver_t *r, const slp_status_t *st);
 void slp_rx_send_meters(slp_receiver_t *r, const slp_meters_t *m);
 // About 20 times a second while the tuner is on.

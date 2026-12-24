@@ -1,7 +1,3 @@
-"""Self-test of the hardware suite: runs it against the simulated loopback in
-device.py and checks it measures back what the simulation put in. Run with
-make hwtest-sim."""
-
 import pathlib
 import sys
 import tempfile
@@ -31,7 +27,6 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         tmp = pathlib.Path(tmp)
 
-        # The full suite through the simulated loopback.
         print("simulated loopback:")
         sim = dev.SimulatedDevice()
         the_suite = suite.Suite(sim, tmp / "full", log=lambda *_: None)
@@ -61,18 +56,15 @@ def main():
             close("knob noise LSB", t["knobs"]["volume"]["std_lsb"], 40.0, 8.0),
         ]
 
-        # Checks, plots and the report render.
         checks = run.write_outputs(results, the_suite, tmp / "full")
         results_ok.append(check("report written", (tmp / "full" / "report.md").stat().st_size > 1000))
         results_ok.append(check("plots written", len(list((tmp / "full").glob("*.png"))) == 4))
         results_ok.append(check("no failed checks", not [c for c in checks if c["status"] == "FAIL"], str([c["name"] for c in checks if c["status"] == "FAIL"])))
 
-        # A dropped block must be caught.
         print("dropout:")
         the_suite = suite.Suite(dev.SimulatedDevice(dropout_at=5 * 48000 + 17), tmp / "dropout", log=lambda *_: None)
         results_ok.append(check("one glitch found", the_suite.continuity(0)["glitches"] == 1))
 
-        # No cable: input-only tests run, the rest are skipped, not failed.
         print("no loopback:")
         the_suite = suite.Suite(dev.SimulatedDevice(loopback=False), tmp / "open", log=lambda *_: None)
         results = {"meta": {"label": "", "notes": "", "started": "now", "git": "test", "port": "simulated"}}

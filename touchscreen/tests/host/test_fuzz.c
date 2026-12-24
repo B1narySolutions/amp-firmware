@@ -1,6 +1,3 @@
-// Decoder fuzzer: random bytes, mutated and truncated valid frames, and random payloads for
-// every unpacker. Nothing may crash or read out of bounds (built with AddressSanitizer), and
-// valid frames interleaved with junk must still come through intact.
 #include <stdlib.h>
 #include <string.h>
 #include "seed_link_proto.h"
@@ -55,8 +52,6 @@ void test_fuzz(void) {
     slp_decoder_t *d = malloc(sizeof(*d)); // heap, so ASan guards its edges
     slp_frame_t f;
 
-    // 1. Pure noise, with zeros at a realistic rate: frames that pass the CRC by chance are
-    //    unpacked anyway, and the unpacker must cope.
     slp_decoder_init(d);
     unsigned accepted = 0;
     for (int i = 0; i < 2000000; i++) {
@@ -73,8 +68,6 @@ void test_fuzz(void) {
     // A 16-bit CRC lets about 1 in 65536 random frames through; anything far above that is a bug.
     CHECK(accepted < 50);
 
-    // 2. Valid frames, each with a random mutation (bit flip, dropped byte, inserted byte,
-    //    truncation), interleaved with clean frames that must all arrive.
     slp_decoder_init(d);
     unsigned clean_sent = 0, clean_got = 0;
     for (int i = 0; i < 20000; i++) {
@@ -91,7 +84,7 @@ void test_fuzz(void) {
             case 0: wire[test_rand(&seed) % (n - 1)] ^= (uint8_t)(1u << (test_rand(&seed) % 8)); break;
             case 1: { size_t at = test_rand(&seed) % (n - 1); memmove(wire + at, wire + at + 1, n - at - 1); n--; break; }
             case 2: { size_t at = test_rand(&seed) % (n - 1); memmove(wire + at + 1, wire + at, n - at); wire[at] = (uint8_t)test_rand(&seed); n++; break; }
-            case 3: n = 1 + test_rand(&seed) % (n - 1); wire[n - 1] = 0; break; // truncated, then a delimiter
+            case 3: n = 1 + test_rand(&seed) % (n - 1); wire[n - 1] = 0; break;
             }
         } else {
             clean_sent++;
@@ -111,13 +104,13 @@ void test_fuzz(void) {
     }
     CHECK_EQ(clean_got, clean_sent);
 
-    // 3. Every unpacker with random payloads of every length, in exact-size heap buffers.
+    // Exact-size heap buffers, so ASan guards their edges.
     for (size_t t = 0; t < sizeof(k_types); t++) {
         for (size_t len = 0; len <= SLP_MAX_PAYLOAD; len++) {
             for (int rep = 0; rep < 8; rep++) {
                 uint8_t *p = malloc(len ? len : 1);
                 for (size_t k = 0; k < len; k++) p[k] = (uint8_t)test_rand(&seed);
-                // Make the count bytes plausible half the time so the deeper paths run.
+                // Plausible count bytes half the time, so the deeper paths run.
                 if (len && rep % 2) p[0] = (uint8_t)(test_rand(&seed) % 70);
                 if (len > 28 && rep % 2) p[28] = (uint8_t)(test_rand(&seed) % 10);
                 unpack_any(k_types[t], p, len);
@@ -126,7 +119,6 @@ void test_fuzz(void) {
         }
     }
 
-    // 4. COBS decode of random non-zero input into a tight buffer never overflows.
     for (int i = 0; i < 20000; i++) {
         size_t n = 1 + test_rand(&seed) % 300, cap = test_rand(&seed) % 300;
         uint8_t *in = malloc(n), *out = malloc(cap ? cap : 1);

@@ -1,10 +1,4 @@
-"""Presentation figures for the amp models, written to build/viz/.
-
-Run with make viz, which builds build/viz/render and the .venv first. Every
-signal is rendered through the firmware's A2-Lite engine on the host; the
-accuracy figure also renders it through upstream NAM Core for comparison, and
-the cabinet figures through the firmware's cabinet EQ.
-"""
+"""Run with make viz, which builds build/viz/render and the .venv first."""
 
 import json
 import re
@@ -27,9 +21,6 @@ FS = 48000
 # optional: put it here and the accuracy figures use it instead of a synthetic DI.
 REAMP = ROOT / "models" / "local" / "reamp_signal.wav"
 
-# Dark slide theme. Amp colors are the reference categorical palette's dark
-# steps, slots 1-4 (validated all-pairs on SURFACE), one per amp in AmpId
-# order; the rest are its dark chart tokens.
 AMP_COLORS = ["#3987e5", "#d95926", "#199e70", "#c98500", "#9b6bd6"]
 SURFACE = "#1a1a19"
 CARD = "#232322"
@@ -41,7 +32,6 @@ AXIS = "#383835"
 REFERENCE = "#5a5954"
 METER_TRACK = "#0d366b"
 
-# Every figure is a 16:9 slide, 2400x1350 px at this DPI.
 SLIDE_SIZE = (16, 9)
 SLIDE_DPI = 150
 
@@ -84,14 +74,13 @@ plt.rcParams.update({
 
 
 def load_amps():
-    """Amp names and .nam paths from models/amps.json, in AmpId order."""
     manifest = json.loads((ROOT / "models" / "amps.json").read_text())
     return [{"id": index + 1, "name": amp["name"], "path": ROOT / "models" / "local" / amp["file"], "color": AMP_COLORS[index], "includes_cabinet": amp["includes_cabinet"]} for index, amp in enumerate(manifest)]
 
 
 def render(kind, model, signal):
-    """Runs a signal through the "engine" or "engine-cab" (by AmpId), "cab"
-    (model "none"), or "upstream" (by .nam path)."""
+    """The model is an AmpId for "engine" and "engine-cab", "none" for "cab", and a .nam path for
+    "upstream"."""
     with tempfile.TemporaryDirectory() as directory:
         source, result = Path(directory, "in.f32"), Path(directory, "out.f32")
         np.asarray(signal, np.float32).tofile(source)
@@ -110,17 +99,13 @@ def save(figure, name):
     print(f"wrote {path.relative_to(ROOT)}")
 
 
-# ---------------------------------------------------------------- stimuli
-
-
 def pluck(frequency, seconds, seed):
-    """Karplus-Strong plucked string: a noise burst through a damped delay loop."""
+    """Karplus-Strong."""
     rng = np.random.default_rng(seed)
     period = int(round(FS / frequency))
     ring = rng.uniform(-1, 1, period)
     out = np.empty(int(seconds * FS))
     for i in range(len(out)):
-        # Averaging neighbours low-passes each round trip, like a real string.
         sample = ring[i % period]
         ring[i % period] = 0.996 * 0.5 * (sample + ring[(i + 1) % period])
         out[i] = sample
@@ -128,17 +113,14 @@ def pluck(frequency, seconds, seed):
 
 
 def guitar_riff(peak=0.4):
-    """Synthetic DI: two strummed power chords, then a short single-note line."""
     riff = np.zeros(4 * FS)
 
-    # Strum each chord low string first, 12 ms apart.
     for start, notes in [(0.0, [82.41, 123.47, 164.81]), (1.0, [110.0, 164.81, 220.0])]:
         for string, frequency in enumerate(notes):
             begin = int((start + 0.012 * string) * FS)
             tone = pluck(frequency, 1.0, seed=int(frequency))
             riff[begin:begin + len(tone)] += tone[: len(riff) - begin]
 
-    # Single notes, an eighth note apart at 120 BPM.
     for step, frequency in enumerate([146.83, 164.81, 196.0, 220.0, 196.0, 164.81]):
         begin = int((2.0 + 0.25 * step) * FS)
         tone = pluck(frequency, 0.5, seed=step)
@@ -147,22 +129,18 @@ def guitar_riff(peak=0.4):
 
 
 def read_wav(path):
-    """Mono 16- or 24-bit PCM WAV at 48 kHz, as floats in [-1, 1)."""
     with wave.open(str(path)) as file:
         if file.getnchannels() != 1 or file.getframerate() != FS or file.getsampwidth() not in (2, 3):
             raise ValueError(f"{path}: expected mono 16- or 24-bit PCM at {FS} Hz")
         width = file.getsampwidth()
         raw = np.frombuffer(file.readframes(file.getnframes()), np.uint8).reshape(-1, width)
 
-    # Assemble little-endian bytes, then sign-extend from the top bit.
     value = sum(raw[:, byte].astype(np.int64) << (8 * byte) for byte in range(width))
     value = np.where(value >= 1 << (8 * width - 1), value - (1 << (8 * width)), value)
     return value / float(1 << (8 * width - 1))
 
 
 def accuracy_input():
-    """The reamp signal when present, else the synthetic riff, with a description
-    and a moment of guitar playing to zoom in on."""
     if REAMP.exists():
         return read_wav(REAMP), "190 s NAM reamp signal", 120.5
     return guitar_riff(), "4 s synthetic guitar DI", 1.6
@@ -173,7 +151,6 @@ def sine(frequency, amplitude, seconds):
 
 
 def log_sweep(amplitude, seconds=8.0, start=10.0, stop=22000.0):
-    """Exponential sine sweep, with a short fade at both ends to avoid clicks."""
     t = np.arange(int(seconds * FS)) / FS
     rate = np.log(stop / start)
     sweep = amplitude * np.sin(2 * np.pi * start * seconds / rate * (np.exp(t * rate / seconds) - 1))
@@ -183,11 +160,7 @@ def log_sweep(amplitude, seconds=8.0, start=10.0, stop=22000.0):
     return sweep
 
 
-# --------------------------------------------------------------- analysis
-
-
 def welch_db(signal, size=8192):
-    """Average power spectrum in dB, Hann-windowed, half-overlapped."""
     window = np.hanning(size)
     frames = [signal[i:i + size] * window for i in range(0, len(signal) - size, size // 2)]
     power = np.mean([np.abs(np.fft.rfft(frame)) ** 2 for frame in frames], axis=0)
@@ -196,20 +169,17 @@ def welch_db(signal, size=8192):
 
 
 def smooth_sixth_octave(freqs, power):
-    """Averages linear power over 1/6-octave bands on log-spaced centres; returns dB."""
     centres = np.geomspace(40, 18000, 300)
     smoothed = [np.mean(power[(freqs >= f * 2 ** (-1 / 12)) & (freqs <= f * 2 ** (1 / 12))]) for f in centres]
     return centres, 10 * np.log10(smoothed)
 
 
 def frequency_response(model_id, amplitude, kind="engine"):
-    """Small-signal magnitude response from a log sweep, smoothed to 1/6 octave."""
     sweep = log_sweep(amplitude)
     padded = np.concatenate([sweep, np.zeros(FS)])
     output = render(kind, model_id, padded)
     output -= np.mean(output[-FS // 2:])
 
-    # Regularized deconvolution: output spectrum over input spectrum.
     x, y = np.fft.rfft(padded), np.fft.rfft(output)
     response = y * np.conj(x) / (np.abs(x) ** 2 + 1e-3 * np.max(np.abs(x)) ** 2)
     freqs = np.fft.rfftfreq(len(padded), 1 / FS)
@@ -217,40 +187,29 @@ def frequency_response(model_id, amplitude, kind="engine"):
 
 
 def harmonic_levels(output, frequency, count):
-    """Levels of the fundamental and its harmonics in dBFS, from 1 s of output."""
     tail = output[-FS:] - np.mean(output[-FS:])
     spectrum = np.abs(np.fft.rfft(tail * np.hanning(FS))) / (np.sum(np.hanning(FS)) / 2)
     # A 1 s window puts every integer frequency in its own bin.
     return np.array([spectrum[int(frequency * n)] for n in range(1, count + 1)])
 
 
-# ---------------------------------------------------------------- figures
-
-
 def render_both(amps, signal):
-    """Per amp, the (engine, upstream) outputs for one input signal."""
     return [(render("engine", amp["id"], signal), render("upstream", amp["path"], signal)) for amp in amps]
 
 
 def esr_db(engine, upstream):
-    """Engine-to-reference error energy over output energy, in dB: the ESR
-    that make test bounds. The output's DC offset is not counted as signal."""
+    """The ESR that make test bounds. The output's DC offset is not counted as signal."""
     return 10 * np.log10(np.sum((engine - upstream) ** 2) / np.sum((upstream - upstream.mean()) ** 2))
 
 
 def minus(text):
-    """Typographic minus signs for display."""
     return str(text).replace("-", "−")
 
 
-# Slide layout, in figure coordinates: title, subtitle and a legend row at the
-# top, then the content area.
 CONTENT = {"left": 0.07, "right": 0.95, "top": 0.74, "bottom": 0.09}
 
 
 def slide(title, subtitle, legend=None):
-    """A blank 16:9 slide with its title, subtitle and an optional row of
-    legend handles under them."""
     figure = plt.figure(figsize=SLIDE_SIZE)
     figure.text(0.05, 0.93, title, fontsize=30, fontweight="bold", va="top")
     figure.text(0.05, 0.86, subtitle, fontsize=16, color=TEXT_SECONDARY, va="top")
@@ -276,7 +235,6 @@ def accuracy_figure(amps, outputs, description, zoom_at):
         error = engine - upstream
         print(f"  {amp['name']}: max difference {np.abs(error).max():.1e}, ESR {esr_db(engine, upstream):.1f} dB")
 
-        # Waveform overlay: the engine drawn over a wider reference trace.
         top = axes[0, column]
         window = slice(int(zoom_at * FS), int((zoom_at + 0.008) * FS))
         t = np.arange(window.stop - window.start) / FS * 1000
@@ -287,7 +245,6 @@ def accuracy_figure(amps, outputs, description, zoom_at):
         top.set_xlim(0, t[-1])
         top.yaxis.set_major_locator(matplotlib.ticker.MaxNLocator(4))
 
-        # Spectra of the output and of the difference between the two engines.
         bottom = axes[1, column]
         freqs, signal_db = welch_db(engine - engine.mean())
         _, error_db = welch_db(error)
@@ -307,7 +264,6 @@ def accuracy_figure(amps, outputs, description, zoom_at):
 
 
 def accuracy_over_time_figure(amps, outputs, description):
-    """Output and engine-minus-reference levels in 100 ms windows, per amp."""
     window = FS // 10
     figure = slide("Difference over time", f"{description}, 100 ms RMS windows. Drops are digital silence in the input.", legend=[
         plt.Line2D([], [], color=TEXT_SECONDARY, label="Output"),
@@ -322,8 +278,7 @@ def accuracy_over_time_figure(amps, outputs, description):
         error = (engine - upstream)[: frames * window].reshape(frames, window)
         t = (np.arange(frames) + 0.5) * window / FS
 
-        # Each window's mean is removed, so the model's DC offset is not counted
-        # as signal. During digital silence the output is only that offset.
+        # The model's DC offset is not counted as signal.
         output_db = db(np.std(reference, axis=1))
         error_db = db(np.sqrt(np.mean(error ** 2, axis=1)))
         axis.plot(t, output_db, color=amp["color"], linewidth=1.5)
@@ -340,8 +295,6 @@ def accuracy_over_time_figure(amps, outputs, description):
 
 
 def model_shape():
-    """Channels, kernel sizes, dilations and head taps, read from a2_lite.h so
-    the numbers follow the engine's fixed shape."""
     header = (ROOT / "src" / "models" / "a2_lite.h").read_text()
 
     def constant(name):
@@ -355,37 +308,27 @@ def model_shape():
 
 
 def stats_figure(amps, outputs, description):
-    """Headline numbers: a budget meter over a grid of stat tiles."""
     channels, kernels, dilations, head_taps = model_shape()
 
-    # Hardware timings measured on the Seed; see docs/performance.md. Update
-    # these when the ledger gets a new row.
+    # Measured on the Seed; see docs/performance.md. Update these when the ledger gets a new row.
     callback_us, budget_us, first_engine_us = 552, 1000, 1300
 
-    # Weight count, matching a2_lite::WeightCount().
     weights = channels + sum(k * channels * channels + 3 * channels + channels * channels for k in kernels) + head_taps * channels + 2
 
-    # Samples of input that reach one output sample: every dilated layer plus
-    # the head's taps, which are one frame apart.
     receptive_field = 1 + sum((k - 1) * d for k, d in zip(kernels, dilations)) + head_taps - 1
 
-    # Multiply-adds per sample: input projection; per layer the taps,
-    # conditioning and 1x1 residual; then the head.
     macs = channels + sum(k * channels * channels + channels + channels * channels for k in kernels) + head_taps * channels
 
-    # Worst amp's engine-to-reference ESR, as in the accuracy figure.
     worst_db = max(esr_db(engine, upstream) for engine, upstream in outputs)
 
     figure = slide("A2-Lite on the Daisy Seed", f"{len(amps)} NAM amp models on a Cortex-M7 at 480 MHz, bare metal.")
 
-    # Hero: callback time against the real-time budget.
     used = callback_us / budget_us
     figure.text(0.05, 0.775, "Audio callback, 48-sample block", fontsize=16, color=TEXT_SECONDARY, va="top")
     hero = figure.text(0.05, 0.735, f"{callback_us} µs", fontsize=72, fontweight="bold", va="top")
     hero_right = hero.get_window_extent(figure.canvas.get_renderer()).transformed(figure.transFigure.inverted()).x1
     figure.text(hero_right + 0.015, 0.682, f"of {budget_us:,} µs budget", fontsize=20, color=TEXT_SECONDARY, va="center")
 
-    # Meter: the used share on a darker track of the same blue.
     meter = figure.add_axes([0.05, 0.52, 0.9, 0.05])
     meter.set_axis_off()
     meter.set_xlim(0, 1)
@@ -395,7 +338,6 @@ def stats_figure(amps, outputs, description):
     figure.text(0.065, 0.545, f"{used:.0%} used", fontsize=15, fontweight="bold", ha="left", va="center")
     figure.text(0.935, 0.545, f"{1 - used:.0%} headroom · no overruns", fontsize=15, ha="right", va="center")
 
-    # Tiles: value, then a short label and its basis.
     tiles = [
         (f"{first_engine_us / callback_us:.1f}×", "speedup over first engine", f"{first_engine_us:,} → {callback_us} µs, incl. 400 → 480 MHz"),
         (minus(f"{worst_db:.0f} dB"), "difference from NAM Core", "worst of all amps"),
@@ -418,7 +360,6 @@ def stats_figure(amps, outputs, description):
 
 
 def label_line_end(axis, x, y, text, offset=0):
-    """Direct label just past a line's last point."""
     axis.annotate(text, (x, y), xytext=(10, offset), textcoords="offset points", va="center", fontsize=14, color=TEXT_SECONDARY, annotation_clip=False)
 
 
@@ -427,7 +368,6 @@ def frequency_response_figure(amps):
     axis = figure.subplots()
     figure.subplots_adjust(**{**CONTENT, "right": 0.84})
 
-    # Normalized at 1 kHz so the curves compare voicing, not loudness.
     for amp in amps:
         freqs, response = frequency_response(amp["id"], amplitude=10 ** (-50 / 20))
         response -= np.interp(1000, freqs, response)
@@ -443,7 +383,6 @@ def frequency_response_figure(amps):
 
 
 def drive_figure(amps):
-    """Gain curve: output level against input level for a 220 Hz sine."""
     levels = np.arange(-60, 3, 3)
     figure = slide("Input vs. output level", "220 Hz sine, steady state. Flattening marks saturation.", legend=amp_legend(amps, marker="o", markersize=6))
     axis = figure.subplots()
@@ -468,7 +407,6 @@ def drive_figure(amps):
 
 
 def waveform_figure(amps):
-    """Small multiples: two cycles of output at three input levels per amp."""
     levels = [-40, -24, -8]
     frequency = 110
     figure = slide("Output waveform by drive level", "110 Hz sine input and amp output, each normalized to its own peak.", legend=[plt.Line2D([], [], color=REFERENCE, linewidth=2, label="Input")] + amp_legend(amps))
@@ -483,7 +421,6 @@ def waveform_figure(amps):
             output = render("engine", amp["id"], stimulus)[-period:]
             output -= output.mean()
             axis = axes[row, column]
-            # Both traces are scaled to their own peak, so only shape compares.
             axis.plot(t, stimulus[-period:] / np.abs(stimulus).max(), color=REFERENCE, linewidth=1.5)
             axis.plot(t, output / np.abs(output).max(), color=amp["color"])
             axis.set_ylim(-1.2, 1.2)
@@ -499,12 +436,10 @@ def waveform_figure(amps):
 
 
 def harmonics_figure(amps, level=-20, count=9):
-    """Grouped bars of harmonics 2..count relative to the fundamental."""
     frequency = 220
     width = 0.24
     orders = np.arange(2, count + 1)
 
-    # Render first: the legend carries each amp's THD.
     relative, legend = [], []
     for amp in amps:
         levels = harmonic_levels(render("engine", amp["id"], sine(frequency, 10 ** (level / 20), 1.5)), frequency, count)
@@ -516,7 +451,6 @@ def harmonics_figure(amps, level=-20, count=9):
     axis = figure.subplots()
     figure.subplots_adjust(**CONTENT)
 
-    # Bars hang from a -80 dB floor, so a taller bar is a stronger harmonic.
     for index, (amp, values) in enumerate(zip(amps, relative)):
         axis.bar(orders + (index - 1) * (width + 0.02), values + 80, bottom=-80, width=width, color=amp["color"])
 
@@ -528,12 +462,7 @@ def harmonics_figure(amps, level=-20, count=9):
     save(figure, "amp_harmonics.png")
 
 
-# ------------------------------------------------------------ cabinet figures
-
-
 def cabinet_stages():
-    """(shape, frequency, Q, gain) rows of the stage table in cab_filter.cpp, so
-    the annotations follow the firmware's design."""
     source = (ROOT / "src" / "audio" / "cab_filter.cpp").read_text()
     rows = re.findall(r"\{Shape::(\w+),\s*([\d.]+),\s*([\d.]+),\s*(-?[\d.]+)\}", source)
     return [(shape, float(frequency), float(q), float(gain)) for shape, frequency, q, gain in rows]
@@ -544,8 +473,6 @@ def hz(frequency):
 
 
 def cabinet_response_figure():
-    """The cabinet EQ alone: the exact response of its impulse response, with
-    each stage marked where it acts."""
     impulse = np.zeros(FS)
     impulse[0] = 1.0
     freqs = np.fft.rfftfreq(FS, 1 / FS)
@@ -558,8 +485,6 @@ def cabinet_response_figure():
     axis.axhline(0, color=AXIS, linewidth=1.5)
     axis.semilogx(freqs[1:], response[1:], color=TEXT, linewidth=2.5)
 
-    # One marker per stage; the low-pass stages share a corner, so they are
-    # labelled once with their combined slope.
     low_passes = sum(1 for shape, *_ in stages if shape == "LowPass")
     labelled = set()
     for shape, frequency, _, gain in stages:
@@ -593,7 +518,6 @@ def with_cabinet_legend():
 
 
 def cabinet_amp_response_figure(amps):
-    """Per amp, the small-signal response with and without the cabinet."""
     figure = slide("Amp + cabinet frequency response", "−50 dBFS log sweep, 1/6-octave smoothing. Both curves shifted together to put the amp-only curve at 0 dB at 1 kHz.", legend=with_cabinet_legend())
     axes = figure.subplots(1, len(amps), sharey=True, gridspec_kw={"wspace": 0.08})
     figure.subplots_adjust(**CONTENT)
@@ -618,8 +542,6 @@ def cabinet_amp_response_figure(amps):
 
 
 def cabinet_spectrum_figure(amps):
-    """Per amp, the average spectrum of a driven riff with and without the
-    cabinet, and how much energy above the low-pass corner it removes."""
     riff = guitar_riff()
     corner = max(frequency for shape, frequency, *_ in cabinet_stages() if shape == "LowPass")
     figure = slide("What the cabinet removes", f"Average spectrum of a 4 s synthetic guitar riff, 1/6-octave smoothing. Labels: energy change above {hz(corner)}.", legend=with_cabinet_legend())
@@ -633,7 +555,6 @@ def cabinet_spectrum_figure(amps):
             freqs, power_db = welch_db(output - output.mean())
             spectra.append((freqs, 10 ** (power_db / 10)))
 
-        # Fizz: energy above the low-pass corner, with the cabinet over without.
         (freqs, amp_only), (_, with_cab) = spectra
         above = freqs > corner
         change = 10 * np.log10(np.sum(with_cab[above]) / np.sum(amp_only[above]))
@@ -644,7 +565,6 @@ def cabinet_spectrum_figure(amps):
         axis.semilogx(centres, amp_only_db, color=REFERENCE, linewidth=2.5)
         axis.semilogx(centres, with_cab_db, color=amp["color"], linewidth=2.5)
         axis.fill_between(centres, with_cab_db, amp_only_db, where=centres > corner, color=amp["color"], alpha=0.12, linewidth=0)
-        # Headline in the empty lower left, clear of the curves.
         axis.text(0.05, 0.20, minus(f"{change:.0f} dB"), transform=axis.transAxes, ha="left", va="bottom", fontsize=26, fontweight="bold")
         axis.text(0.05, 0.13, f"above {hz(corner)}", transform=axis.transAxes, ha="left", va="bottom", fontsize=14, color=TEXT_SECONDARY)
         axis.set_title(amp["name"])
@@ -659,7 +579,6 @@ def cabinet_spectrum_figure(amps):
 
 
 def cabinet_waveform_figure(amps, level=-8, frequency=110):
-    """Per amp, two cycles of a hard-driven sine with and without the cabinet."""
     cycle = FS // frequency
     period = cycle * 2
     t = np.arange(period) / FS * 1000
@@ -705,7 +624,6 @@ def main():
     drive_figure(amps)
     waveform_figure(amps)
     harmonics_figure(amps)
-    # The firmware starts with the cabinet EQ off for captures that include their own.
     cabinet_amps = [amp for amp in amps if not amp["includes_cabinet"]]
     cabinet_response_figure()
     cabinet_amp_response_figure(cabinet_amps)

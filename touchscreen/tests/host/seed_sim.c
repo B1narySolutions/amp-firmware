@@ -1,18 +1,13 @@
-// seed_sim: runs the Seed's drop-in receiver (slp_receiver.c) on a PC serial port, so the real
-// ESP32 firmware can be tested against the exact code the Seed will compile (only the Daisy UART
-// glue differs). Windows, macOS and Linux. Everything it reports as audio state is SIMULATED.
+// Runs the Seed's receiver on a PC serial port against the real ESP32. Everything it reports as
+// audio state is SIMULATED.
 //
 //   build/host/seed_sim.exe COM7 [seconds]
 //   build/host/seed_sim /dev/cu.usbmodemXXXX [seconds]
-//
-// Prints one line per state change the ESP32 sends, plus a summary at the end.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "slp_receiver.h"
 
-// ---------------------------------------------------------------------------------------------
-// Serial port and clock, per platform
 #ifdef _WIN32
 #include <windows.h>
 
@@ -33,7 +28,7 @@ static bool port_open(const char *port) {
     if (s_port == INVALID_HANDLE_VALUE) return false;
     DCB dcb = { .DCBlength = sizeof(dcb) };
     GetCommState(s_port, &dcb);
-    dcb.BaudRate = 1000000;
+    dcb.BaudRate = SLP_BAUD;
     dcb.ByteSize = 8;
     dcb.Parity = NOPARITY;
     dcb.StopBits = ONESTOPBIT;
@@ -70,9 +65,11 @@ static uint32_t boot_seed(void) { return GetTickCount(); }
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
-#ifdef __APPLE__
-#include <IOKit/serial/ioss.h> // IOSSIOSPEED: termios has no B1000000 on macOS
-#endif
+
+// termios names its speeds: B230400 for SLP_BAUD's value.
+#define TERMIOS_BAUD_(baud) B##baud
+#define TERMIOS_BAUD(baud)  TERMIOS_BAUD_(baud)
+#define SLP_TERMIOS_BAUD    TERMIOS_BAUD(SLP_BAUD)
 
 static int s_fd = -1;
 static struct timespec s_t0;
@@ -95,15 +92,9 @@ static bool port_open(const char *port) {
     tio.c_cflag &= ~(tcflag_t)(CSTOPB | PARENB | CRTSCTS | HUPCL);
     tio.c_cc[VMIN] = 0;
     tio.c_cc[VTIME] = 0;
-#ifdef __APPLE__
+    cfsetispeed(&tio, SLP_TERMIOS_BAUD);
+    cfsetospeed(&tio, SLP_TERMIOS_BAUD);
     if (tcsetattr(s_fd, TCSANOW, &tio) != 0) return false;
-    speed_t speed = 1000000;
-    if (ioctl(s_fd, IOSSIOSPEED, &speed) != 0) return false;
-#else
-    cfsetispeed(&tio, B1000000);
-    cfsetospeed(&tio, B1000000);
-    if (tcsetattr(s_fd, TCSANOW, &tio) != 0) return false;
-#endif
     // Don't reset the ESP32 through its auto-reset circuit: hold DTR and RTS inactive.
     int lines = TIOCM_DTR | TIOCM_RTS;
     ioctl(s_fd, TIOCMBIC, &lines);
@@ -143,8 +134,6 @@ static uint32_t boot_seed(void) {
 }
 #endif
 
-// ---------------------------------------------------------------------------------------------
-// The simulated Seed
 static uint32_t s_params, s_frames_sent;
 static uint8_t s_model_buf[7484];
 static uint8_t s_active_kind = SLP_MODEL_BUILTIN, s_active_builtin = 1;
@@ -170,7 +159,6 @@ static void on_select(void *c, const slp_select_model_t *m, const uint8_t *w) {
     s_active_kind = m->kind;
     s_active_builtin = m->builtin_id;
     s_active_hash = m->hash;
-    // A real Seed would copy w into its running weights buffer here, with audio stopped.
     s_failed = m->kind == SLP_MODEL_UPLOADED && !w;
     printf("%8.3f select model kind %u builtin %u hash %08lx%s\n", now_ms(NULL) / 1000.0, m->kind, m->builtin_id,
            (unsigned long)m->hash, m->kind == SLP_MODEL_UPLOADED ? (w ? " (weights held, CRC ok)" : " (NOT held)") : "");
@@ -189,7 +177,7 @@ int main(int argc, char **argv) {
 #endif
     const double seconds = argc > 2 ? atof(argv[2]) : 60;
     if (!port_open(port)) {
-        fprintf(stderr, "can't open %s at 1000000 baud\n", port);
+        fprintf(stderr, "can't open %s at %d baud\n", port, SLP_BAUD);
         return 2;
     }
     setvbuf(stdout, NULL, _IOLBF, 0);

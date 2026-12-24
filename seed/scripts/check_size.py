@@ -26,7 +26,7 @@ UNITS = {"K": 1024, "M": 1024 * 1024, "": 1}
 
 
 def memory_regions():
-    """Reads the MEMORY block of the linker script: name -> (origin, length)."""
+    """name -> (origin, length)"""
     text = LINKER_SCRIPT.read_text()
     block = re.search(r"MEMORY\s*\{(.*?)\}", text, re.S).group(1)
     regions = {}
@@ -37,7 +37,7 @@ def memory_regions():
 
 
 def sections(elf):
-    """Yields (name, size, vma, lma, flags) for each section objdump lists."""
+    """Yields (name, size, vma, lma, flags)."""
     out = subprocess.run(["arm-none-eabi-objdump", "-h", str(elf)], check=True, capture_output=True, text=True).stdout
     lines = out.splitlines()
     for i, line in enumerate(lines):
@@ -48,8 +48,7 @@ def sections(elf):
 
 
 def usage(elf, regions):
-    """Bytes per region: flash counts everything loaded from it (code, constants
-    and .data's initial values); RAM regions count what is placed in them."""
+    """Flash counts .data's initial values too."""
     used = {name: 0 for name in regions}
 
     def region_of(address):

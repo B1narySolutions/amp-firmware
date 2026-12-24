@@ -1,7 +1,4 @@
-/*
- * nam_a2: see nam_a2.h. A port of realtime-nam-seed3/scripts/convert_a2.py; comments name the
- * Python each step mirrors.
- */
+/* A port of seed/scripts/convert_a2.py, which is the authority. */
 #include "nam_a2.h"
 
 #include <math.h>
@@ -9,14 +6,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "seed_link_proto.h"  // slp_crc32
+#include "seed_link_proto.h"
 
 #define MAX_DEPTH 64
 
-// ---------------------------------------------------------------------------------------------
-// In-place JSON walking. Every function takes a pointer to the first character of a value
-// (whitespace already skipped) and relies on the NUL sentinel at the end of the text: no token
-// may contain a NUL, so scanning always stops there.
+// Every function takes a pointer to the first character of a value
+// (whitespace already skipped) and relies on the NUL sentinel at the end
+// of the text: no token may contain a NUL, so scanning always stops there.
 
 enum { J_BAD, J_OBJ, J_ARR, J_STR, J_NUM, J_TRUE, J_FALSE, J_NULL };
 
@@ -47,7 +43,7 @@ static int hexval(char c) {
     return -1;
 }
 
-// Length of a valid UTF-8 sequence starting at p (strict, as Python's decoder), or 0.
+// Strict, as Python's decoder. Returns 0 if invalid.
 static int utf8_len(const unsigned char *p) {
     if (p[0] < 0x80) return 1;
     if (p[0] >= 0xC2 && p[0] <= 0xDF) return (p[1] & 0xC0) == 0x80 ? 2 : 0;
@@ -66,13 +62,13 @@ static int utf8_len(const unsigned char *p) {
     return 0;
 }
 
-// p at the opening quote. Returns the position after the closing quote, or NULL.
+// p is at the opening quote. Returns the position after the closing quote, or NULL.
 static const char *skip_string(const char *p) {
     p++;
     for (;;) {
         const unsigned char c = (unsigned char)*p;
         if (c == '"') return p + 1;
-        if (c < 0x20) return NULL; // control characters (and the NUL sentinel) are invalid
+        if (c < 0x20) return NULL; // includes the NUL sentinel
         if (c == '\\') {
             p++;
             if (*p == 'u') {
@@ -91,7 +87,7 @@ static const char *skip_string(const char *p) {
     }
 }
 
-// A JSON number, or Python's extensions NaN, Infinity and -Infinity. Returns the end, or NULL.
+// Also accepts Python's extensions NaN, Infinity and -Infinity.
 static const char *scan_number(const char *p, bool *is_int) {
     const char *s = p;
     *is_int = false;
@@ -128,7 +124,6 @@ static double number_value(const char *p) {
     return strtod(p, NULL);
 }
 
-// Returns the position after the value starting at p, or NULL if it isn't valid JSON.
 static const char *skip_value(const char *p, int depth) {
     if (depth > MAX_DEPTH) return NULL;
     bool is_int;
@@ -167,8 +162,7 @@ static const char *skip_value(const char *p, int depth) {
     }
 }
 
-// Decodes the next code point of a validated string (p inside the quotes). Returns -1 at the
-// closing quote. Lone surrogates come through as themselves, as in Python.
+// Returns -1 at the closing quote. Lone surrogates come through as themselves, as in Python.
 static long next_cp(const char **pp) {
     const char *p = *pp;
     long cp;
@@ -227,7 +221,6 @@ static bool str_eq_c(const char *a, const char *s) {
     }
 }
 
-// Copies a JSON string's text into out (ASCII-ish; other code points become '?').
 static void str_copy(const char *a, char *out, size_t cap) {
     size_t n = 0;
     a++;
@@ -237,7 +230,7 @@ static void str_copy(const char *a, char *out, size_t cap) {
     out[n] = '\0';
 }
 
-// Iterates an object's members. it starts just after '{'; returns false at the end.
+// `it` starts just after '{'.
 typedef struct { const char *p; } obj_it_t;
 
 static void obj_begin(obj_it_t *it, const char *obj) { it->p = ws(obj + 1); }
@@ -252,7 +245,7 @@ static bool obj_next(obj_it_t *it, const char **key, const char **value) {
     return true;
 }
 
-// dict[key] with Python's rule that the last duplicate wins. NULL if absent.
+// The last duplicate wins, as in Python.
 static const char *obj_get(const char *obj, const char *key) {
     obj_it_t it;
     const char *k, *v, *found = NULL;
@@ -261,7 +254,6 @@ static const char *obj_get(const char *obj, const char *key) {
     return found;
 }
 
-// Is this the last occurrence of its key in the object (so it's the one Python keeps)?
 static bool is_last_key(const char *obj, const char *key_at) {
     obj_it_t it;
     const char *k, *v;
@@ -295,7 +287,7 @@ static int array_len(const char *arr) {
     }
 }
 
-// Python truthiness of a value used as "metadata or {}".
+// Python truthiness.
 static bool is_falsy(const char *v) {
     switch (kind(v)) {
     case J_NULL: case J_FALSE: return true;
@@ -307,7 +299,7 @@ static bool is_falsy(const char *v) {
     }
 }
 
-// Python ==, with True == 1, False == 0, and numbers compared by value.
+// Python ==: True == 1, False == 0, and numbers compared by value.
 static bool num_like(const char *v, double *out) {
     switch (kind(v)) {
     case J_NUM: *out = number_value(v); return true;
@@ -344,7 +336,6 @@ static bool py_eq(const char *a, const char *b, int depth) {
         obj_begin(&it, a);
         while (obj_next(&it, &k, &v)) {
             if (!is_last_key(a, k)) continue;
-            // Find the same key in b (its last occurrence).
             obj_it_t jt;
             const char *k2, *v2, *match = NULL;
             obj_begin(&jt, b);
@@ -357,9 +348,6 @@ static bool py_eq(const char *a, const char *b, int depth) {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// convert_a2.py
-
 static nam_err_t fail(nam_err_t e, char *reason, size_t cap, const char *fmt, ...) {
     if (reason && cap) {
         va_list ap;
@@ -370,7 +358,7 @@ static nam_err_t fail(nam_err_t e, char *reason, size_t cap, const char *fmt, ..
     return e;
 }
 
-// to_float32(): type int or float (not bool), finite, and finite after rounding to float32.
+// An int or float (not bool), finite, and finite after rounding to float32.
 static bool to_float32(const char *v, float *out) {
     if (kind(v) != J_NUM) return false;
     const double d = number_value(v);
@@ -381,7 +369,7 @@ static bool to_float32(const char *v, float *out) {
     return true;
 }
 
-// The submodel's metadata merged over the container's ({**c, **m}); only its name is kept.
+// {**container, **model}, as in Python; only the name is kept.
 static bool metadata_name(const char *meta, char *name, size_t cap) {
     if (!meta || is_falsy(meta)) return true;
     if (kind(meta) != J_OBJ) return false; // {**[1]} is a TypeError in Python
@@ -394,8 +382,7 @@ nam_err_t nam_a2_load(const char *json, size_t len, nam_a2_t *out, char *reason,
     memset(out, 0, sizeof(*out));
     if (reason && cap) reason[0] = '\0';
 
-    // json.loads(raw): the whole document must be valid (a UTF-8 BOM is accepted, as Python's
-    // encoding detection does).
+    // A UTF-8 BOM is accepted, as Python's encoding detection does.
     const char *root = json;
     if (len >= 3 && (unsigned char)root[0] == 0xEF && (unsigned char)root[1] == 0xBB && (unsigned char)root[2] == 0xBF) root += 3;
     root = ws(root);
@@ -405,12 +392,12 @@ nam_err_t nam_a2_load(const char *json, size_t len, nam_a2_t *out, char *reason,
     }
     if (kind(root) != J_OBJ) return fail(NAM_ERR_NOT_MODEL, reason, cap, "not a NAM model");
 
-    // extract(): an A2 SlimmableContainer holds the Lite model as its max_value == 0.5 submodel.
+    // An A2 SlimmableContainer holds the Lite model as its max_value == 0.5 submodel.
     const char *model = root, *sample_rate = obj_get(root, "sample_rate");
     const char *arch = obj_get(root, "architecture");
     const bool container = arch && kind(arch) == J_STR && str_eq_c(arch, "SlimmableContainer");
     if (!container) {
-        // A bare model: Python never merges its metadata, so only read a name if there is one.
+        // Python never merges a bare model's metadata, so only read a name if there is one.
         const char *meta = obj_get(root, "metadata");
         if (meta && kind(meta) == J_OBJ) metadata_name(meta, out->name, sizeof(out->name));
     } else if (!metadata_name(obj_get(root, "metadata"), out->name, sizeof(out->name))) {
@@ -450,8 +437,7 @@ nam_err_t nam_a2_load(const char *json, size_t len, nam_a2_t *out, char *reason,
         arch = obj_get(model, "architecture");
     }
 
-    // validate(): NAM 0.7.0, 48 kHz WaveNet. Python raises one error for all three; the reason
-    // here says which, since that's what a user needs to know.
+    // Python raises one error for all three, but a user needs to know which.
     static const char v070[] = "\"0.7.0\"", sr48k[] = "48000";
     const char *version = obj_get(model, "version");
     if (!arch || kind(arch) != J_STR || !str_eq_c(arch, "WaveNet")) {
@@ -478,7 +464,6 @@ nam_err_t nam_a2_load(const char *json, size_t len, nam_a2_t *out, char *reason,
     if (!layers || !head || !head_scale || kind(layers) != J_ARR || kind(head) != J_NULL) {
         return fail(NAM_ERR_CONFIG, reason, cap, "not the A2-Lite layout");
     }
-    // config["layers"] == [expected_layer()]
     if (array_len(layers) != 1 || !py_eq(ws(layers + 1), nam_a2_expected_layer, 0)) {
         return fail(NAM_ERR_CONFIG, reason, cap, "not the A2-Lite layer layout");
     }
@@ -492,9 +477,9 @@ nam_err_t nam_a2_load(const char *json, size_t len, nam_a2_t *out, char *reason,
         return fail(NAM_ERR_WEIGHT_COUNT, reason, cap, "%d weights, A2-Lite has %d", count, NAM_A2_WEIGHT_COUNT);
     }
 
-    // to_float32() on every weight, in file order, written straight to its pack() position:
-    // pack() keeps every block in place and only reorders within the conv-tap and head-tap
-    // blocks ([out][in][tap] -> [tap][in][out], [in][tap] -> [tap][in]), so no scratch copy.
+    // Written straight to its packed position. Packing only reorders
+    // within the conv-tap and head-tap blocks ([out][in][tap] ->
+    // [tap][in][out], [in][tap] -> [tap][in]), so no scratch copy.
     const int C = NAM_A2_CHANNELS, tail = 3 * C + C * C;
     const char *p = ws(weights + 1);
     int i = 0, base = 0;
@@ -516,15 +501,14 @@ nam_err_t nam_a2_load(const char *json, size_t len, nam_a2_t *out, char *reason,
     while (base < NAM_A2_WEIGHT_COUNT) NEXT_WEIGHT(out->weights[base++]);    // head bias and scale
 #undef NEXT_WEIGHT
 
-    // check_head_scale(): the scale is stored twice; the engine uses the weight-stream copy
-    // (the last weight, which pack() leaves last).
+    // The scale is stored twice; the engine uses the weight-stream copy, which packing leaves last.
     float scale;
     if (!to_float32(head_scale, &scale)) return fail(NAM_ERR_WEIGHT_VALUE, reason, cap, "invalid head_scale");
     if (scale != out->weights[NAM_A2_WEIGHT_COUNT - 1]) {
         return fail(NAM_ERR_HEAD_SCALE, reason, cap, "head_scale does not match the weight stream");
     }
 
-    // Little-endian float32 bytes: both the ESP32 and the Seed are little-endian.
+    // Both the ESP32 and the Seed are little-endian.
     out->crc32 = slp_crc32(0, (const uint8_t *)out->weights, sizeof(out->weights));
     return NAM_OK;
 }

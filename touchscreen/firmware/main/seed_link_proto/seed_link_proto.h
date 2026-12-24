@@ -3,8 +3,9 @@
  *
  * Pure C99. No malloc, no OS, no ESP-IDF or libDaisy dependency, so the same two files
  * (seed_link_proto.h/.c) build in the ESP32 firmware, in the host unit tests and in the Seed's
- * C++20 firmware unchanged. The full specification, with byte layouts and hex examples, is
- * docs/SEED_LINK_PROTOCOL.md in the esp32-touchscreen-ui repo.
+ * C++20 firmware unchanged. This header is the specification; tests/host/wire_examples.txt has
+ * the exact bytes of one frame per message type, and tools/test_slp_py.py fails if they change.
+ * tools/slp.py is the same protocol in Python.
  *
  * Wire format: every frame is COBS-encoded and sent between two 0x00 bytes (0x00, COBS data,
  * 0x00). Empty frames between delimiters are ignored. Decoded:
@@ -13,7 +14,26 @@
  *
  * Little-endian. CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF) over header and payload.
  * Anything that fails to decode is counted and dropped; the decoder resynchronises on the next
- * 0x00, so line noise and the ESP32's boot banner are harmless.
+ * 0x00, so line noise and the ESP32's boot banner are harmless. A valid frame of an unknown type is
+ * ignored, so either end can add messages.
+ *
+ * Payloads are the message structs' fields in order, packed with no padding. Text is fixed width
+ * and NUL-padded. A struct with a count sends only that many entries.
+ *
+ * Behaviour:
+ * - Handshake: each side sends HELLO until it hears one. After that it answers a peer's HELLO
+ *   only if its boot_id is new (first contact, or the peer rebooted and lost its state).
+ * - State messages (SET_*, SELECT_MODEL) are idempotent and not acknowledged: the latest wins, and
+ *   the next snapshot repairs a lost one.
+ * - A snapshot is the complete state between SNAPSHOT_BEGIN and SNAPSHOT_END. The Seed applies each
+ *   frame as it arrives. If END's count matches, it reports the id in STATUS; if the id lags, the
+ *   ESP32 sends another snapshot.
+ * - Mute is sent at once, never coalesced with other changes.
+ * - On link loss the Seed keeps its last state: no muting and no defaults.
+ * - Model upload: MODEL_BEGIN, then MODEL_CHUNKs in any order (a repeat is harmless), then
+ *   MODEL_COMMIT. The Seed checks the CRC32 and answers MODEL_RESULT. Storing a model doesn't
+ *   switch to it; SELECT_MODEL does. The Seed holds one model: MODEL_BEGIN discards the last, and
+ *   so does a reboot (a new boot_id). The ESP32 uploads a discarded model again to select it.
  */
 #ifndef SEED_LINK_PROTO_H
 #define SEED_LINK_PROTO_H
@@ -26,6 +46,18 @@
 extern "C" {
 #endif
 
+// UART, 8N1, no flow control, 3.3 V. 230400 is the most the amp board carries: its 10k series
+// resistors on TX and RX (R8, R9) with about 60 pF are fine to there and not faster.
+#define SLP_BAUD           230400
+
+#define SLP_HELLO_PERIOD_MS      500
+#define SLP_HEARTBEAT_PERIOD_MS  1000
+#define SLP_LINK_TIMEOUT_MS      3000  // no valid frame for this long: the link is lost
+// The ESP32 repeats SET_TUNER while its tuner page is open. A Seed that stops hearing it turns the
+// tuner off and lifts its mute, so a touchscreen reset or a pulled cable can't leave the amp silent.
+#define SLP_TUNER_REPEAT_MS      1000
+#define SLP_TUNER_TIMEOUT_MS     2500
+
 #define SLP_VERSION        1
 #define SLP_HEADER_LEN     6
 #define SLP_CRC_LEN        2
@@ -34,10 +66,8 @@ extern "C" {
 // COBS adds at most one byte per 254 plus one; a 0x00 delimiter goes before and after.
 #define SLP_MAX_ENCODED    (SLP_MAX_FRAME + SLP_MAX_FRAME / 254 + 3)
 
-// Header flags
 #define SLP_FLAG_ACK_REQ   0x01  // the receiver must answer with ACK (only MODEL_* frames set it)
 
-// Message types
 enum {
     // Link management, both directions
     SLP_HELLO          = 0x01,
@@ -46,7 +76,7 @@ enum {
     SLP_PONG           = 0x04,
     SLP_ACK            = 0x05,
     SLP_LOG            = 0x06,
-    // ESP32 -> Seed: state (idempotent, latest value wins, not acknowledged)
+    // ESP32 -> Seed, idempotent: the latest value wins, not acknowledged
     SLP_SET_PARAMS     = 0x10,
     SLP_SET_FX_STATE   = 0x11,
     SLP_SET_CHAIN      = 0x12,
@@ -67,14 +97,12 @@ enum {
     SLP_MODEL_ABORT    = 0x34,
 };
 
-// HELLO roles
 enum {
-    SLP_ROLE_UI        = 1,  // the ESP32 touchscreen
-    SLP_ROLE_SEED      = 2,  // the real Daisy Seed3
+    SLP_ROLE_UI        = 1,
+    SLP_ROLE_SEED      = 2,
     SLP_ROLE_MOCK_SEED = 3,  // tools/mock_seed.py: everything it reports is simulated
 };
 
-// ACK / MODEL_RESULT status codes
 enum {
     SLP_OK             = 0,
     SLP_ERR_STATE      = 1,  // unexpected in the current state (e.g. CHUNK without BEGIN)
@@ -86,20 +114,17 @@ enum {
     SLP_ERR_TIMEOUT    = 7,
 };
 
-// SELECT_MODEL kinds
 enum {
     SLP_MODEL_BUILTIN  = 1,  // builtin_id = the Seed's AmpId (1..)
     SLP_MODEL_UPLOADED = 2,  // hash = CRC32 of the uploaded packed weights
     SLP_MODEL_BYPASS   = 3,  // amp bypassed (no model in the path)
 };
 
-// STATUS flags
 #define SLP_STATUS_BYPASS        0x01
 #define SLP_STATUS_MODEL_FAILED  0x02
 #define SLP_STATUS_AUDIO_RUNNING 0x04
 #define SLP_STATUS_HAS_TUNER     0x08  // the Seed answers SET_TUNER with TUNER frames
 
-// SNAPSHOT reasons
 enum { SLP_SNAP_HELLO = 1, SLP_SNAP_PRESET = 2, SLP_SNAP_BOOT = 3, SLP_SNAP_PERIODIC = 4, SLP_SNAP_RESYNC = 5 };
 
 // Effect wire ids (stable, never renumbered). CAB is always last in the chain and never sent
@@ -115,11 +140,8 @@ enum {
 #define SLP_MODEL_NAME_LEN  32
 #define SLP_MAX_BUILTINS    8
 #define SLP_MAX_PARAMS      63   // per SET_PARAMS frame: 1 + 63 * 4 = 253 bytes
-#define SLP_CHUNK_MAX       192  // MODEL_CHUNK data bytes
+#define SLP_CHUNK_MAX       192
 #define SLP_METER_SILENCE   (-12000)  // centi-dBFS reported for digital silence
-
-// ---------------------------------------------------------------------------------------------
-// Checksums and COBS
 
 uint16_t slp_crc16(const uint8_t *data, size_t len);
 // CRC-32 (IEEE 802.3, reflected, as zlib/binascii.crc32). Start with crc = 0; chainable.
@@ -130,9 +152,6 @@ uint32_t slp_crc32(uint32_t crc, const uint8_t *data, size_t len);
 size_t slp_cobs_encode(const uint8_t *in, size_t len, uint8_t *out, size_t out_cap);
 // Returns decoded length, or 0 on malformed input or overflow. in must not contain 0x00.
 size_t slp_cobs_decode(const uint8_t *in, size_t len, uint8_t *out, size_t out_cap);
-
-// ---------------------------------------------------------------------------------------------
-// Frames
 
 typedef struct {
     uint8_t type;
@@ -150,25 +169,23 @@ size_t slp_frame_encode(uint8_t type, uint8_t seq, uint8_t flags, const uint8_t 
 typedef struct {
     uint8_t raw[SLP_MAX_ENCODED];
     size_t n;
-    bool overflow;           // current frame exceeded the buffer: drop it at the next 0x00
+    bool overflow;
     uint8_t frame[SLP_MAX_FRAME];
     uint32_t frames_ok;
-    uint32_t err_cobs;       // malformed COBS
+    uint32_t err_cobs;
     uint32_t err_short;      // shorter than header + CRC, or len field disagrees
     uint32_t err_version;
     uint32_t err_crc;
-    uint32_t err_overflow;   // longer than any legal frame
+    uint32_t err_overflow;
 } slp_decoder_t;
 
 void slp_decoder_init(slp_decoder_t *d);
-// Feed one received byte. Returns true and fills *out when a valid frame completes.
+// Returns true and fills *out when a valid frame completes.
 bool slp_decoder_push(slp_decoder_t *d, uint8_t byte, slp_frame_t *out);
 uint32_t slp_decoder_errors(const slp_decoder_t *d);
 
-// ---------------------------------------------------------------------------------------------
-// Messages. Each has pack (returns payload length, 0 if cap is too small or the struct is
-// invalid) and unpack (returns false unless the payload has exactly the right length and
-// valid fields). Unpack never reads past len.
+// pack returns the payload length, or 0 if cap is too small or the struct is invalid. unpack
+// returns false unless the payload has exactly the right length and valid fields.
 
 typedef struct {
     uint8_t id;                    // AmpId on the Seed

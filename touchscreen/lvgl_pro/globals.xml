@@ -1,6 +1,5 @@
 <globals xmlns="http://lvgl.io/xml">
 
-    <!-- Palette: dark chassis + amber accent, per-effect category colors -->
     <consts>
         <color name="color_bg"        value="0x101013"/>
         <color name="color_panel"     value="0x17171c"/>
@@ -24,7 +23,6 @@
         <int name="knob_d" value="112"/>
     </consts>
 
-    <!-- Fonts exported from the same families used in the HTML prototype -->
     <fonts>
         <bin name="font_body_14" file="fonts/manrope_14.bin"/>
         <bin name="font_body_bold_15" file="fonts/manrope_bold_15.bin"/>
@@ -32,11 +30,10 @@
         <bin name="font_value_18" file="fonts/plex_mono_18.bin"/>
     </fonts>
 
-    <!-- Shared subjects (observable state) the exported C wires up to real audio params -->
     <subjects>
         <int name="subj_master_volume" value="63"/>
         <int name="subj_backlight" value="80"/>
-        <int name="subj_selected_effect" value="3"/> <!-- index into effect chain, amp default -->
+        <int name="subj_selected_effect" value="3"/>
     </subjects>
 
 </globals>

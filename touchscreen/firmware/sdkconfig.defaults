@@ -5,7 +5,10 @@ CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
 CONFIG_COMPILER_OPTIMIZATION_PERF=y
 CONFIG_IDF_EXPERIMENTAL_FEATURES=y
 
-# Octal PSRAM (8MB) holds the 1024x600 framebuffers.
+# Octal PSRAM (8MB) holds the 1024x600 framebuffers. Flash and PSRAM stay at 120 MHz: at 80 the
+# screen rippled and frames took 118 ms instead of 35. The cost is that opening the native USB port
+# within about a second of a reset hangs startup at "Enter psram timing tuning" (RESET recovers it);
+# tools/capture_log.py waits, and tools/reset_test.py measures it.
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_OCT=y
 CONFIG_SPIRAM_SPEED_120M=y
@@ -25,7 +28,6 @@ CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
 CONFIG_ESPTOOLPY_FLASHFREQ_120M=y
 CONFIG_SPI_FLASH_HPM_ENA=y
 
-# LVGL
 CONFIG_LV_OS_FREERTOS=y
 CONFIG_LV_USE_CLIB_MALLOC=y
 CONFIG_LV_USE_CLIB_STRING=y
@@ -42,7 +44,7 @@ CONFIG_LV_FONT_MONTSERRAT_24=y
 # The tuner's note (ui_tuner.c), drawn at 2x.
 CONFIG_LV_FONT_MONTSERRAT_48=y
 
-# Per-core CPU load in Test Mode / the DIAG line (idle-task run time, 1 us esp_timer clock).
+# Per-core CPU load in Test Mode and the DIAG line.
 CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
 CONFIG_FREERTOS_RUN_TIME_STATS_USING_ESP_TIMER=y
 
@@ -69,7 +71,6 @@ CONFIG_FATFS_LFN_HEAP=y
 CONFIG_FATFS_MAX_LFN=255
 CONFIG_FATFS_ALLOC_PREFER_EXTRAM=y
 
-# Custom partition table: 4 MB app (partitions.csv); NVS keeps its default place and size.
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 

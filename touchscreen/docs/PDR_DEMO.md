@@ -1,7 +1,7 @@
 # PDR demo: a TONE3000 amp, picked online, running on the Seed
 
 Someone picks an amp capture on [TONE3000](https://www.tone3000.com), and the Seed runs that exact model within
-a minute. Works since 2026-10-15 (SEED_LINK_STATUS.md, "SD amp profiles on the real Seed").
+a minute. Works since 2026-10-15.
 
 ## What runs
 
@@ -16,7 +16,7 @@ time next to its built-ins.
 ## Before the demo
 
 - Touchscreen and Seed wired (3 wires, SW1 on UART2) and talking: Test Mode shows Connected.
-- The Seed runs the build from `seed3-link-firmware/` (`build.sh`, then `flash.sh`).
+- The Seed runs the firmware in `seed/` (`make upload` there).
 - The SD card (FAT32, MBR) in the touchscreen, with a `/nam` folder. Have a laptop with an SD card reader.
 - Try it once with a file already on the card.
 

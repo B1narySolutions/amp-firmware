@@ -26,13 +26,6 @@ menu "Seed link (ESP32 <-> Daisy Seed3)"
         default 44
         depends on SEED_LINK_ENABLE
 
-    config SEED_LINK_BAUD
-        int "Baud rate"
-        default 230400
-        depends on SEED_LINK_ENABLE
-        help
-            Must match the Seed (and tools/mock_seed.py --baud).
-
 endmenu
 
 menu "Physical knobs"

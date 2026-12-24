@@ -93,8 +93,7 @@ uint8_t io_expander_expected(void) {
 }
 
 esp_err_t io_expander_reassert(void) {
-    // Rewrites the cached levels, so an output in use (e.g. SD chip select held low) gets the
-    // same level again rather than a glitch.
+    // The cached levels, so an output in use (e.g. SD chip select held low) doesn't glitch.
     lock();
     esp_err_t err = write_reg(REG_MODE, 0xFF);
     if (err == ESP_OK) err = write_reg(REG_OUTPUT, s_out);

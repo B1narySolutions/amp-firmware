@@ -7,6 +7,9 @@ and the once-a-second "DIAG {json}" line (firmware/main/diag.c).
     python tools/capture_log.py --port COM7 --seconds 60 --out logs/baseline_idle.txt
     python tools/capture_log.py --port COM7 --seconds 20 --reset --out logs/boot.txt
     python tools/capture_log.py --summarise logs/baseline_idle.txt   # re-summarise a saved log
+
+Exits 1 if a reading breaks one of LIMITS: run it after any firmware change that uses memory,
+touches the display or takes the LVGL lock.
 """
 
 import argparse
@@ -31,6 +34,15 @@ FIELDS = [
     ("rgb_restarts", ("rgb_restarts",)),
     ("exio_lost", ("exio_lost",)),
 ]
+# What a healthy run keeps to: (label, path, "min" or "max", limit, why).
+LIMITS = [
+    ("heap_min KB", ("heap_min",), "min", 45, "internal RAM is the scarce resource (about 49 KB left at worst): put buffers and stacks in PSRAM"),
+    ("lvgl_stuck", ("lvgl_stuck",), "max", 1, "something held the LVGL lock for seconds, or the panel's scan-out stopped (diag.c)"),
+    ("rgb_restarts", ("rgb_restarts",), "max", 0, "the panel's scan-out stalled: check the LCD settings in sdkconfig.defaults"),
+    ("exio_lost", ("exio_lost",), "max", 0, "the IO expander reset itself"),
+    ("seed errors", ("seed", "err"), "max", 2, "frames from the Seed didn't decode; a couple as the link connects is normal"),
+    ("seed UART overruns", ("seed", "ovr"), "max", 1, "the link task fell behind; one as the link connects is normal"),
+]
 KB_FIELDS = {"heap KB", "heap_min KB", "heap_big KB", "psram KB"}
 
 
@@ -51,6 +63,27 @@ def parse_diag(lines):
         except json.JSONDecodeError:
             pass  # a line torn by a reset or other output
     return out
+
+
+def broken_limits(lines):
+    diags = parse_diag(lines)
+    if not diags:
+        return ["no DIAG lines captured"]
+    broken = []
+    for label, path, kind, limit, why in LIMITS:
+        values = [dig(d, path) / (1024 if label in KB_FIELDS else 1) for d in diags]
+        worst = min(values) if kind == "min" else max(values)
+        if worst < limit if kind == "min" else worst > limit:
+            broken.append(f"{label} {worst:g}, limit {limit}: {why}")
+    return broken
+
+
+def report(lines):
+    print(summarise(lines))
+    broken = broken_limits(lines)
+    for message in broken:
+        print(f"OVER LIMIT  {message}")
+    return 1 if broken else 0
 
 
 def summarise(lines, skip_zero_tap=True):
@@ -147,13 +180,12 @@ def main():
     args = p.parse_args()
 
     if args.summarise:
-        print(summarise(args.summarise.read_text(encoding="utf-8", errors="replace").splitlines()))
-        return
+        return report(args.summarise.read_text(encoding="utf-8", errors="replace").splitlines())
 
     lines = capture(args.port, args.baud, args.seconds, args.reset, args.wait, args.out)
     if args.out:
         print(f"wrote {len(lines)} lines to {args.out}")
-    print(summarise(lines))
+    return report(lines)
 
 
 if __name__ == "__main__":

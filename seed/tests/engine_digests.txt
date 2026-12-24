@@ -1,5 +1,5 @@
-Fender Twin65	78bf063c1142f73f	ca240debaadeb6e2
-Vox AC30 Chimey	0e5f04085b6ef8ae	eeaae08af3060e20
-Marshall JCM800 G5	a68b94303890c781	e969fc3ffd9c233c
-Fender Princeton65 EOB	d3c1831b52c0c6df	7aa1ad7aaefdc8f6
-Randall Satan 50	7dc9e761d386612f	31d3d33a59191a60
+Fender Twin65	a9af28482b57c22a	56bac04c6a17411a
+Vox AC30 Chimey	b9ecb909c9553f52	309e9444598f387d
+Marshall JCM800 G5	1c6337a46d1a4966	a906dba9a1bf539d
+Fender Princeton65 EOB	50f9f4b91018a29f	445683432b85072e
+Randall Satan 50	dea50bf4d93a784d	695c5f660ff08874

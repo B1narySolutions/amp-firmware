@@ -13,17 +13,15 @@ from pathlib import Path
 import struct
 
 MANIFEST = Path("models/amps.json")
-# Largest input or output trim amps.json may set, in dB either way.
 TRIM_LIMIT_DB = 24
 
-# Network shape. The generated header static_asserts that it matches
-# src/models/a2_lite.h.
+# The generated header static_asserts that these match src/models/a2_lite.h.
 CHANNELS = 3
 HEAD_TAPS = 16
 KERNELS = [6] * 14 + [15, 15] + [6] * 7
 DILATIONS = [1, 3, 7, 17, 41, 101, 239] * 2 + [1, 13] + [1, 3, 7, 17, 41, 101, 239]
 LAYERS = len(KERNELS)
-# Per-layer weights after the conv taps: bias, conditioning, residual matrix, residual bias.
+# Bias, conditioning, residual matrix, residual bias.
 LAYER_TAIL = 3 * CHANNELS + CHANNELS * CHANNELS
 WEIGHT_COUNT = (CHANNELS + sum(CHANNELS * CHANNELS * k + LAYER_TAIL for k in KERNELS)
                 + HEAD_TAPS * CHANNELS + 2)
@@ -45,7 +43,6 @@ def expected_layer():
 
 
 def validate(model, path):
-    """Reject anything but the exact A2-Lite architecture the engine implements."""
     if (model.get("version") != "0.7.0" or model.get("architecture") != "WaveNet"
             or model.get("sample_rate") != 48000):
         raise ValueError(f"{path}: expected NAM 0.7.0, 48 kHz WaveNet")
@@ -89,7 +86,7 @@ def pack(floats):
     packed += [floats[offset + inp * HEAD_TAPS + tap]
                for tap in range(HEAD_TAPS) for inp in range(CHANNELS)]
     offset += HEAD_TAPS * CHANNELS
-    packed += floats[offset:]  # head bias and authoritative weight-stream scale
+    packed += floats[offset:]
     assert len(packed) == WEIGHT_COUNT
     return packed
 
@@ -107,11 +104,7 @@ def convert(path):
 
 
 def extract(container, path):
-    """Return the Lite submodel of a downloaded A2 container.
-
-    The Lite model inherits the container's sample rate and metadata when it
-    lacks its own. Its weights are not changed.
-    """
+    """The Lite model inherits the container's sample rate and metadata when it lacks its own."""
     if container.get("architecture") != "SlimmableContainer":
         raise ValueError(f"{path}: expected an A2 SlimmableContainer")
     lites = [sub["model"] for sub in container["config"]["submodels"] if sub.get("max_value") == 0.5]
@@ -126,13 +119,12 @@ def extract(container, path):
 
 
 def is_trim(value):
-    """A level trim in dB: a finite number no larger than TRIM_LIMIT_DB either way."""
     return (type(value) in (int, float) and math.isfinite(value)
             and abs(value) <= TRIM_LIMIT_DB)
 
 
 def gain(trim_db):
-    """The float32 linear gain of a trim, computed here so the firmware needn't link pow."""
+    """Computed here so the firmware needn't link pow."""
     return to_float32([10 ** (trim_db / 20)], "trim")[0]
 
 
@@ -147,7 +139,6 @@ def load_manifest(path=MANIFEST):
 
 
 def shape_asserts():
-    """Fail the firmware build if the engine's shape drifts from the converter's."""
     def all_equal(name, values):
         return " && ".join(f"a2_lite::{name}[{i}] == {v}" for i, v in enumerate(values))
     message = '"a2_lite.h does not match the shape validated by convert_a2.py"'

@@ -1,5 +1,3 @@
-// Minimal test harness: CHECK records a failure and keeps going; each test file registers its
-// tests in main.c.
 #pragma once
 #include <stdio.h>
 
@@ -25,7 +23,7 @@ extern int g_checks, g_failures;
         }                                                                                   \
     } while (0)
 
-// Deterministic PRNG (xorshift32) so failures reproduce.
+// xorshift32, so failures reproduce.
 static inline unsigned test_rand(unsigned *s) {
     unsigned x = *s;
     x ^= x << 13;

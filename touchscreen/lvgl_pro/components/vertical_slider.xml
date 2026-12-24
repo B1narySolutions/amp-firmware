@@ -1,14 +1,4 @@
 <component xmlns="http://lvgl.io/xml">
-    <!--
-        THE multipurpose slider. One instance lives on the main screen, hidden by default.
-        ui_vertical_slider.c shows it (LV_OBJ_FLAG_HIDDEN off) and re-targets it whenever
-        any knob is tapped, and hides it again on:
-          - a click on the full-screen backdrop behind it (tap off to dismiss)
-          - the X button
-        Dragging the lv_slider thumb, tapping the track, and the +/- buttons all update
-        the same bound value; ui_vertical_slider.c writes that value back into whichever
-        knob_ring instance opened it (and to the real DSP parameter).
-    -->
     <api>
         <prop name="slider_label" type="string" default="GAIN"/>
         <prop name="slider_color" type="color"  default="0xe8b463"/>
@@ -46,9 +36,4 @@
         </lv_button>
     </view>
 
-    <!--
-        The full-screen dim backdrop is a plain lv_obj created once on the main screen,
-        placed directly BEHIND this card in z-order and given LV_EVENT_CLICKED ->
-        vertical_slider_close(). See ui_main.c: build_slider_overlay().
-    -->
 </component>

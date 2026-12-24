@@ -5,14 +5,13 @@
 namespace fx {
 namespace {
 
-// Small maths, so the Seed build links no libm (Rocco's cab filter avoids it for the same reason:
-// about 13 KB of flash). Accuracy is far beyond what a knob setting needs.
+// Small maths, so the Seed build links no libm (about 13 KB).
 inline float Floor(float x) {
     const int i = static_cast<int>(x);
     return static_cast<float>(x < static_cast<float>(i) ? i - 1 : i);
 }
 
-// 2^x, relative error about 1e-4.
+// Relative error about 1e-4.
 inline float Exp2(float x) {
     if (x < -126.0f)
         return 0.0f;
@@ -27,7 +26,7 @@ inline float Exp2(float x) {
     return p * scale.f;
 }
 
-// log2(x) for x > 0, error about 1e-4.
+// x > 0; error about 1e-4.
 inline float Log2(float x) {
     if (x <= 1e-30f)
         return -100.0f;
@@ -36,9 +35,9 @@ inline float Log2(float x) {
         uint32_t u;
     } v{x};
     const float e = static_cast<float>(static_cast<int>((v.u >> 23) & 0xFF) - 127);
-    v.u = (v.u & 0x007FFFFFu) | 0x3F800000u; // mantissa in [1, 2)
+    v.u = (v.u & 0x007FFFFFu) | 0x3F800000u;
     const float m = v.f;
-    return e + (-1.7417939f + (2.8212026f + (-1.4699568f + (0.44717955f - 0.056570851f * m) * m) * m) * m);
+    return e + (-2.5128774f + (4.0701350f + (-2.1206994f + (0.64514372f - 0.081614485f * m) * m) * m) * m);
 }
 
 inline float Sqrt(float x) {
@@ -48,14 +47,14 @@ inline float Sqrt(float x) {
         float f;
         uint32_t u;
     } v{x};
-    v.u = (v.u >> 1) + 0x1FC00000u; // first guess, then Newton
+    v.u = (v.u >> 1) + 0x1FC00000u;
     float y = v.f;
     for (int i = 0; i < 3; ++i)
         y = 0.5f * (y + x / y);
     return y;
 }
 
-// sin(2 pi p) for p in [0, 1), error about 0.001: for the tape's wow and flutter.
+// sin(2 pi p) for p in [0, 1), error about 0.001.
 inline float Sin2Pi(float p) {
     const float t = 2.0f * (p - 0.5f); // sin(2 pi p) = -sin(pi t), t in [-1, 1)
     const float a = t < 0 ? -t : t;
@@ -64,7 +63,7 @@ inline float Sin2Pi(float p) {
     return -y;
 }
 
-// tanh-like saturation, |out| <= 1.
+// |out| <= 1.
 inline float SoftClip(float x) {
     if (x > 3.0f)
         return 1.0f;
@@ -78,10 +77,9 @@ constexpr float kTwoPi = 6.2831853f;
 constexpr float kLog2E = 1.4426950f;
 constexpr float kLog2Of10 = 3.3219281f;
 
-// Coefficient of a one-pole low-pass y += (1 - a) (x - y) with its corner at `hz`.
+// y += (1 - a) (x - y)
 inline float OnePoleA(float hz) { return Exp2(-kTwoPi * hz / kSampleRate * kLog2E); }
 
-// Feedback gain that makes a loop of `samples` fall 60 dB in `rt60` seconds.
 inline float LoopGain(float samples, float rt60) { return Exp2(-3.0f * kLog2Of10 * samples / (rt60 * kSampleRate)); }
 
 // Gain at 500 Hz of that one-pole low-pass, for the reverb's level normalisation.
@@ -89,9 +87,7 @@ inline float OnePoleGain500(float a) { return (1.0f - a) / Sqrt(1.0f - 2.0f * a 
 
 inline float Knob(int16_t k) { return static_cast<float>(k < 0 ? 0 : k > 100 ? 100 : k) / 100.0f; }
 
-} // namespace
-
-// ---------------------------------------------------------------------------------------------
+}
 
 void Settings::Set(bool on, uint8_t model, const int16_t *knobs, int count) {
     on_.store(on, std::memory_order_relaxed);
@@ -112,10 +108,6 @@ bool Settings::Take(bool &on, uint8_t &model, int16_t knobs[kMaxKnobs]) {
         knobs[i] = knobs_[i].load(std::memory_order_relaxed);
     return true;
 }
-
-// ---------------------------------------------------------------------------------------------
-// Delay: one line, a low-pass (and for Tape a low cut and saturation) in the feedback loop. A new
-// TIME crossfades from the old read position to the new one, so turning the knob never clicks.
 
 float Delay::TimeMs(int16_t knob) { return 40.0f * Exp2(Knob(knob) * 4.6438562f); } // 40 ms .. 1 s
 float Delay::Feedback(int16_t knob) { return 0.9f * Knob(knob); }
@@ -145,7 +137,6 @@ void Delay::Apply(bool on, uint8_t model, const int16_t k[kMaxKnobs]) {
     in_gain_ = on ? 1.0f : 0.0f;
 }
 
-// The line `delay` samples back from the write position, linear interpolation.
 float Delay::Read(float delay) const {
     float rp = static_cast<float>(w_) - delay;
     if (rp < 0)
@@ -172,7 +163,7 @@ void Delay::Process(float *x, std::size_t n) {
         fb_now_ += fb_step;
         wet_now_ += wet_step;
         in_now_ += in_step;
-        if (xfade_ >= 1.0f && delay_target_ != delay_now_) { // start a crossfade to the new TIME
+        if (xfade_ >= 1.0f && delay_target_ != delay_now_) {
             delay_next_ = delay_target_;
             xfade_ = 0.0f;
         }
@@ -199,7 +190,6 @@ void Delay::Process(float *x, std::size_t n) {
             }
         }
 
-        // The loop: tone, (tape: low cut, saturation), feedback.
         lp_z_ += (1.0f - lp_a_) * (echo - lp_z_);
         float loop = lp_z_;
         if (tape) {
@@ -219,18 +209,16 @@ void Delay::Process(float *x, std::size_t n) {
     fb_now_ = fb_;
     wet_now_ = wet_;
     in_now_ = in_gain_;
-    // Off and the whole line has been rewritten with silence: stop until turned on again.
     if (!on_ && quiet_ > kMemFloats)
         ringing_ = false;
 }
 
-// ---------------------------------------------------------------------------------------------
-// Reverb. Hall, Room and Plate: pre-delay, 8 parallel damped combs, 4 series allpasses (the
-// Schroeder / Freeverb network, its lengths scaled per model). Each comb's input is scaled by
-// sqrt(1 - g^2), g being its loop gain at 500 Hz, so its impulse response has about unit energy
-// there, which keeps MIX at the same loudness whatever DECAY and TONE are. Spring: two loops, each a delay and a chain of stretched allpasses
-// (Valimaki, Parker & Abel's spring model): their delay rises steeply towards 4 kHz, so every pass
-// round the loop comes back as a chirp, the "drip" of a spring tank.
+// Hall, Room and Plate are a Schroeder / Freeverb network, its lengths scaled per model. Each
+// comb's input is scaled by sqrt(1 - g^2), g being its loop gain at 500 Hz, so its impulse response
+// has about unit energy there, which keeps MIX at the same loudness whatever DECAY and TONE are.
+//
+// Spring is Valimaki, Parker & Abel's model: the stretched allpasses' delay rises steeply towards 4
+// kHz, so every pass round the loop comes back as a chirp, the "drip" of a spring tank.
 
 namespace {
 // Freeverb's lengths at 44.1 kHz, scaled to 48 kHz.
@@ -239,6 +227,17 @@ constexpr uint32_t kApLen[Reverb::kAllpasses] = {605, 480, 371, 245};
 constexpr uint32_t kSpringLen[Reverb::kSprings] = {1490, 1913};
 constexpr float kMaxScale = 1.25f;
 constexpr uint32_t kPreMax = 4800 + 1; // 100 ms
+
+constexpr std::size_t MemoryUsed() {
+    std::size_t used = kPreMax;
+    for (uint32_t len : kApLen)
+        used += static_cast<uint32_t>(len * kMaxScale) + 1;
+    for (uint32_t len : kCombLen)
+        used += static_cast<uint32_t>(len * kMaxScale) + 1;
+    return used;
+}
+static_assert(MemoryUsed() <= Reverb::kMemFloats);
+
 constexpr float kSpringA = 0.6f;
 // The allpass chain's delay at low frequencies: 24 stages of K (1 - a^2) / (1 + 2 a cos(K w) + a^2)
 // with K = 6, a = 0.6 is 36 samples at 100 Hz and 42 at 1 kHz; it rises to 576 at 4 kHz.
@@ -256,7 +255,7 @@ constexpr ModelShape kShapes[4] = {
     {0.8f, 0.7f, 0.5f, 3.3219281f, 16000.0f}, // Plate: 0.5 .. 5 s, denser and brighter
     {1.0f, 0.0f, 0.8f, 2.3219281f, 5000.0f},  // Spring: 0.8 .. 4 s, dark like a tank
 };
-} // namespace
+}
 
 float Reverb::DecaySeconds(uint8_t model, int16_t knob) {
     const ModelShape &s = kShapes[model < 4 ? model : 0];
@@ -292,7 +291,6 @@ void Reverb::Apply(bool on, uint8_t model, const int16_t k[kMaxKnobs]) {
     on_ = on;
     const ModelShape &s = kShapes[model];
     if (model != model_) {
-        // Lay the lines out in the memory: pre-delay, allpasses, then combs or springs.
         model_ = model;
         Clear();
         float *p = mem_;
@@ -318,12 +316,11 @@ void Reverb::Apply(bool on, uint8_t model, const int16_t k[kMaxKnobs]) {
     pre_len_ = static_cast<uint32_t>(PredelayMs(k[1]) * kSampleRate / 1000.0f);
     damp_a_ = OnePoleA(s.tone_hi * Exp2(3.0f * (Knob(k[2]) - 1.0f)));
     in_hp_a_ = OnePoleA(120.0f);
-    // DECAY is the decay time of the lows and mids (the loop gain at DC); TONE's damping makes the
-    // treble die sooner on top of it, as in a real room or tank. The input of each loop is scaled
-    // by its gain at 500 Hz so MIX keeps about the same loudness whatever DECAY and TONE are.
+    // DECAY is the decay time at DC; TONE's damping makes the
+    // treble die sooner on top of it, as in a real room or tank.
     const float damp_500 = OnePoleGain500(damp_a_);
     if (model == kSpring) {
-        for (int sp = 0; sp < kSprings; ++sp) { // each pass: the loop delay plus the chain's
+        for (int sp = 0; sp < kSprings; ++sp) {
             sp_g_[sp] = LoopGain(static_cast<float>(kSpringLen[sp]) + kSpringChainLow, rt60);
             const float eff = sp_g_[sp] * damp_500;
             sp_in_[sp] = Sqrt(1.0f - eff * eff) * 0.7071068f;
@@ -354,7 +351,7 @@ void Reverb::Process(float *x, std::size_t n) {
         wet_now_ += wet_step;
         in_now_ += in_step;
 
-        // Low cut into the reverb (keeps the tail from booming), then the pre-delay.
+        // The low cut keeps the tail from booming.
         const float in = x[i] * in_now_;
         in_hp_z_ += hp * (in - in_hp_z_);
         float v = in - in_hp_z_;
@@ -410,13 +407,9 @@ void Reverb::Process(float *x, std::size_t n) {
     }
     wet_now_ = wet_;
     in_now_ = in_gain_;
-    // Off and silent for longer than the longest loop takes to empty: stop until turned on.
     if (!on_ && quiet_ > kSampleRate)
         ringing_ = false;
 }
-
-// ---------------------------------------------------------------------------------------------
-// Pedals before the amp, and the chorus. Each switches in and out with a 5 ms crossfade.
 
 namespace {
 constexpr float kFadeStep = 1.0f / (0.005f * kSampleRate);
@@ -426,17 +419,14 @@ constexpr float kLog2ToDb = 6.0205999f;  // 20 log10(2)
 inline float DbToLin(float db) { return Exp2(db * kDbToLog2); }
 inline float LinToDb(float x) { return kLog2ToDb * Log2(x); }
 inline float Abs(float x) { return x < 0 ? -x : x; }
-// Coefficient of a one-pole smoother y += c (x - y) with time constant `seconds`.
+// y += c (x - y)
 inline float TimeCoef(float seconds) { return 1.0f - Exp2(-kLog2E / (seconds * kSampleRate)); }
-// One-pole low-pass coefficient (as OnePoleA) at 96 kHz, for the oversampled drive.
 inline float OnePoleA2x(float hz) { return Exp2(-kTwoPi * hz / (2.0f * kSampleRate) * kLog2E); }
 inline void FadeTowards(float &fade, bool on) {
     fade += on ? kFadeStep : -kFadeStep;
     fade = fade < 0 ? 0 : fade > 1 ? 1 : fade;
 }
-} // namespace
-
-// Gate --------------------------------------------------------------------------------------------
+}
 
 float Gate::ThresholdDb(int16_t knob) { return -80.0f + 60.0f * Knob(knob); }
 float Gate::RangeDb(int16_t knob) { return 90.0f * Knob(knob); }
@@ -483,8 +473,6 @@ void Gate::Process(float *x, std::size_t n) {
     }
 }
 
-// Compressor ---------------------------------------------------------------------------------------
-
 float Compressor::ThresholdDb(int16_t knob) { return -60.0f + 60.0f * Knob(knob); }
 float Compressor::Ratio(int16_t knob) { return Exp2(Knob(knob) * 4.3219281f); } // 1 .. 20
 float Compressor::MakeupDb(int16_t knob) { return -12.0f + 36.0f * Knob(knob); }
@@ -518,7 +506,6 @@ void Compressor::Process(float *x, std::size_t n) {
     if (!on_ && fade_ <= 0)
         return;
     for (std::size_t i = 0; i < n; ++i) {
-        // Peak level, rising with ATTACK and falling with RELEASE, through the static curve.
         const float a = Abs(x[i]);
         level_ += (a - level_) * (a > level_ ? att_ : rel_);
         const float level_db = LinToDb(level_ + 1e-9f);
@@ -529,8 +516,6 @@ void Compressor::Process(float *x, std::size_t n) {
         x[i] *= 1.0f + fade_ * (gain - 1.0f);
     }
 }
-
-// HalfBand2x --------------------------------------------------------------------------------------
 
 // Taps at odd lags 1, 3, .. (the even lags are 0, the centre tap is 0.5); least-squares fits.
 template <> const float HalfBand2x<12>::kCoefs[12] = {
@@ -545,7 +530,7 @@ template <int Pairs> void HalfBand2x<Pairs>::Up(float x, float &first, float &se
     const float *h = &up_[up_pos_ + kHist]; // h[-t] is t samples ago
     if (++up_pos_ == kHist)
         up_pos_ = 0;
-    // Between the samples M and M-1 ago, then the sample M-1 ago itself (zero-stuffing gain 2).
+    // With a zero-stuffing gain of 2.
     float acc = 0;
     for (int k = 1; k <= M; ++k)
         acc += kCoefs[k - 1] * (h[-(M - k)] + h[-(M - 1 + k)]);
@@ -571,12 +556,9 @@ template <int Pairs> float HalfBand2x<Pairs>::Down(float first, float second) {
 template class HalfBand2x<12>;
 template class HalfBand2x<5>;
 
-// Drive --------------------------------------------------------------------------------------------
-
 namespace {
-// One-pole low-pass coefficient (as OnePoleA) at 4x the sample rate.
 inline float OnePoleA4x(float hz) { return Exp2(-kTwoPi * hz / (4.0f * kSampleRate) * kLog2E); }
-} // namespace
+}
 
 float Drive::GainDb(uint8_t model, int16_t knob) {
     const float k = Knob(knob);
@@ -620,7 +602,7 @@ void Drive::Apply(bool on, uint8_t model, const int16_t k[kMaxKnobs]) {
         tone_lp_a_ = OnePoleA(1500.0f);    // tone: cut or boost above 1.5 kHz
         tone_ = -0.7f + 1.7f * tone;
         break;
-    default: { // Rat
+    default: {
         in_hp_a_ = OnePoleA2x(60.0f);
         const float bw = 1.0e6f / gain_; // gain-bandwidth limit
         bw_a_ = OnePoleA4x(bw < 20000.0f ? bw : 20000.0f);
@@ -647,12 +629,12 @@ inline float ClipIntegral(float x) {
     const float x2 = x * x;
     return 0.5f * x2 - x2 * x2 * (1.0f / 27.0f);
 }
-} // namespace
+}
 
 float Drive::Clip(float x, float &prev) {
     const float x0 = prev;
     prev = x;
-    // Both on the curved part (the usual case): (F(x) - F(x0)) / (x - x0) worked out, no division.
+    // The usual case: (F(x) - F(x0)) / (x - x0) worked out, with no division.
     if (x < 1.5f && x > -1.5f && x0 < 1.5f && x0 > -1.5f) {
         const float s = x + x0;
         return 0.5f * s - s * (x * x + x0 * x0) * (1.0f / 27.0f);
@@ -730,8 +712,6 @@ void Drive::Process(float *x, std::size_t n) {
     }
 }
 
-// Chorus -------------------------------------------------------------------------------------------
-
 namespace {
 struct ChorusShape {
     float base_ms, max_depth_ms, rate_lo, log2_rate_range;
@@ -742,7 +722,7 @@ constexpr ChorusShape kChorusShapes[3] = {
     {10.0f, 3.0f, 0.2f, 3.9068906f}, // Ensemble: 0.2 .. 3 Hz, plus 6.5 Hz
 };
 constexpr std::size_t kChorusMask = Chorus::kMemFloats - 1;
-} // namespace
+}
 
 float Chorus::RateHz(uint8_t model, int16_t knob) {
     const ChorusShape &s = kChorusShapes[model < 3 ? model : 0];
@@ -762,22 +742,22 @@ void Chorus::Apply(bool on, uint8_t model, const int16_t k[kMaxKnobs]) {
     base_ = kChorusShapes[model_].base_ms * (kSampleRate / 1000.0f);
     depth_ = DepthMs(model_, k[1]) * (kSampleRate / 1000.0f);
     rate_ = RateHz(model_, k[0]) / kSampleRate;
-    // Equal power: dry cos, wet sin of MIX * 90 degrees. Several voices are scaled between summing
-    // as uncorrelated (the treble) and as identical (the bass, where their small delay differences
-    // barely matter): Dimension's two by 1/sqrt(2), Ensemble's three by 1/2.
+    // Equal power: dry cos, wet sin of MIX * 90 degrees. Dimension's two voices are scaled to sum as
+    // uncorrelated, by 1/sqrt(2). Ensemble's three get 1/2, between uncorrelated (the treble) and
+    // identical (the bass, where their small delay differences barely matter).
     const float m = Knob(k[2]);
     dry_ = Sin2Pi(0.25f * m + 0.25f);
     wet_ = Sin2Pi(0.25f * m) * (model_ == kEnsemble ? 0.5f : model_ == kDimension ? 0.70710678f : 1.0f);
     if (m <= 0.0f)
-        dry_ = 1.0f, wet_ = 0.0f; // exactly dry
-    if (fade_ <= 0.0f) {          // switching on from off: start at the settings, no ramp
+        dry_ = 1.0f, wet_ = 0.0f;
+    if (fade_ <= 0.0f) {
         dry_now_ = dry_;
         wet_now_ = wet_;
         depth_now_ = depth_;
     }
 }
 
-// 4-point Hermite interpolation `delay` samples back from the last sample written.
+// 4-point Hermite.
 float Chorus::Read(float delay) const {
     const float rp = static_cast<float>(w_) - delay;
     const float fl = Floor(rp);
@@ -848,12 +828,9 @@ void Chorus::Process(float *x, std::size_t n) {
     depth_now_ = depth_;
 }
 
-// Rig ----------------------------------------------------------------------------------------------
-
 namespace {
-// The touchscreen's default chain: GATE COMP DRIVE AMP CHORUS DELAY REVERB.
 constexpr uint8_t kDefaultOrder[] = {Rig::kGate, Rig::kComp, Rig::kDrive, Rig::kAmp, Rig::kChorus, Rig::kDelay, Rig::kReverb, 0};
-} // namespace
+}
 
 int Rig::Slot(uint8_t fx) {
     switch (fx) {
@@ -911,7 +888,7 @@ void Rig::SetChain(const uint8_t *fx, uint8_t len) {
     chain_gen_.store(gen, std::memory_order_release);
 }
 
-// Audio thread: pick up a new chain order, keeping the last one if SetChain ran during the copy.
+// Keeps the last order if SetChain ran during the copy.
 void Rig::LoadOrder() {
     const uint32_t gen = chain_gen_.load(std::memory_order_acquire);
     if (gen == chain_seen_)
@@ -920,7 +897,7 @@ void Rig::LoadOrder() {
     for (int i = 0; i < kChainMax; ++i)
         copy[i] = chain_[gen & 1][i];
     if (chain_gen_.load(std::memory_order_acquire) != gen)
-        return; // try again next block
+        return;
     for (int i = 0; i < kChainMax; ++i)
         order_[i] = copy[i];
     chain_seen_ = gen;
@@ -939,7 +916,7 @@ bool Rig::BeforeAmp(uint8_t fx) const {
 }
 
 void Rig::Run(float *x, std::size_t n, bool pre) {
-    if (pre) // once per block, before the amp
+    if (pre)
         LoadOrder();
     const uint8_t *o = chain_seen_ ? order_ : kDefaultOrder;
     bool before_amp = true;
@@ -965,4 +942,4 @@ void Rig::Run(float *x, std::size_t n, bool pre) {
     }
 }
 
-} // namespace fx
+}

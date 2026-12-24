@@ -1,11 +1,4 @@
 <screen xmlns="http://lvgl.io/xml">
-    <!--
-        Single-page layout, 1024x600, four fixed rows + two overlays. The 7 effect_chip
-        instances below are a static starting layout (gate,comp,drive,amp,chorus,delay,
-        reverb) matching the reference photo; ui_main.c re-parents them at runtime into
-        whatever order the user drags them into, so this file only needs to instantiate
-        one of each - it does not need to express the reorder itself.
-    -->
     <view extends="lv_obj" width="1024" height="600" style_bg_color="$color_bg" style_pad_all="0">
 
         <top_bar name="top_bar" preset_name="Preset 1" is_dirty="false" align="TOP_MID"/>
@@ -32,11 +25,6 @@
                           options="Fender '65 Twin Reverb\nVox AC30\nMarshall Plexi\nMesa Rectifier"
                           style_bg_color="$color_card" style_border_width="1" style_border_color="$color_border"/>
 
-            <!--
-                Knob row: this static markup is the AMP effect's 5 knobs. ui_main.c swaps
-                the child set of #knob_row for whichever effect is selected, driven by the
-                EFFECTS table in ui_effects_data.c so all 7 effects share this one component.
-            -->
             <lv_obj name="knob_row" width="100%" height="220" align="BOTTOM_MID"
                     style_bg_opa="0" layout="FLEX" flex_flow="ROW"
                     style_flex_main_place="SPACE_EVENLY" style_flex_cross_place="CENTER">
@@ -50,13 +38,11 @@
 
         <bottom_bar name="bottom_bar" master_value="63" is_muted="false" align="BOTTOM_MID"/>
 
-        <!-- Slider overlay: backdrop + the one shared vertical_slider instance, both hidden by default -->
         <lv_obj name="slider_backdrop" width="100%" height="100%" align="TOP_LEFT"
                 style_bg_color="0x06060a" style_bg_opa="160" flag_hidden="true"/>
         <vertical_slider name="slider_popup" slider_label="GAIN" slider_color="$color_amp"
                           slider_value="32"/>
 
-        <!-- Settings overlay: same backdrop pattern, panel built in ui_main.c (backlight + wifi + BLE) -->
         <lv_obj name="settings_backdrop" width="100%" height="100%" align="TOP_LEFT"
                 style_bg_color="0x06060a" style_bg_opa="160" flag_hidden="true"/>
         <lv_obj name="settings_panel" width="400" height="260" align="CENTER"

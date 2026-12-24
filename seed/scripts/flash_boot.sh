@@ -1,7 +1,4 @@
 #!/bin/bash
-# Flashes a firmware image to the Seed3 over USB (DFU) through the Daisy bootloader, always reading a
-# backup of what is on the Seed first. make upload and make hwtest-upload run it.
-#
 #   bash scripts/flash_boot.sh [IMAGE]       IMAGE (default build/passthrough.bin) into the QSPI
 #                                            flash, installing the Daisy bootloader in the internal
 #                                            flash first if it is not there
@@ -9,14 +6,11 @@
 #                                            put an internal-flash backup (or any internal-flash
 #                                            image) back; this also removes the bootloader
 #
-# Why: with the link, the six effects and the tuner the firmware doesn't fit the Seed's 128 KB
-# internal flash. The Daisy bootloader lives in the internal flash and the app in the Seed's 8 MB
-# QSPI flash; at power-up the bootloader copies the app into the AXI SRAM (about 480 KB) and starts
-# it, 2 s after power-up.
-#
-# Backups go to build/backups/ (git-ignored; they contain the model weights).
-# Needs dfu-util. Two DFU bootloaders can answer: the STM32's own (internal flash at 0x08000000) and
-# the Daisy bootloader (QSPI flash; apps at 0x90040000).
+# The Daisy bootloader (v6.4) can't read the QSPI flash back: whatever the address, a DFU upload
+# returns one 4 KB buffer over and over, without an error. So firmware this script didn't flash
+# can't be saved; the images it did flash are in build/flashed/, and passing one as IMAGE puts it
+# back. The STM32's own DFU does read the internal flash, which is backed up to build/backups/
+# before it is overwritten. Both folders are git-ignored: the files contain the model weights.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/.." && pwd)"
@@ -34,9 +28,10 @@ if [[ $mode == boot && ! -f "$boot_bin" ]]; then
     exit 1
 fi
 command -v dfu-util >/dev/null || { echo "Run make install first (it installs dfu-util)." >&2; exit 1; }
-mkdir -p "$work/backups"
+flashed="$work/flashed"
+mkdir -p "$work/backups" "$flashed"
 
-# Which DFU bootloader is answering: stm (internal flash), daisy (QSPI), or none.
+# stm (internal flash, 0x08000000), daisy (QSPI flash, apps at 0x90040000), or none.
 dfu_kind() {
     local l
     l=$(dfu-util -l 2>/dev/null | grep '0483:df11' || true)
@@ -48,11 +43,9 @@ wait_dfu() { # up to $1 seconds
     for _ in $(seq $(($1 * 5))); do [[ $(dfu_kind) != none ]] && return; sleep 0.2; done
 }
 
-# Ask the running firmware to reboot into a bootloader: 'B' = the one it came from (the STM32's, or
-# the Daisy bootloader for a bootloader build), 'U' = the STM32's (bootloader builds only).
-# The port is found by the Seed's USB id (0483:5740), so nothing is sent to the touchscreen;
-# SEED_PORT=/dev/... overrides.
-# Without pyserial, the one USB serial port if there is exactly one (as with only the Seed plugged in).
+# 'B' reboots into the bootloader the firmware came from, 'U' (bootloader builds only) into the
+# STM32's. The port is found by the Seed's USB id (0483:5740), so nothing is sent to the
+# touchscreen; without pyserial, only if there is exactly one port. SEED_PORT=/dev/... overrides.
 pythons=("$root"/.venv/bin/python "$HOME"/.espressif/python_env/*/bin/python python3)
 find_seed_port() {
     [[ -n "${SEED_PORT:-}" ]] && { echo "$SEED_PORT"; return; }
@@ -83,7 +76,6 @@ s.write(sys.argv[2].encode()); s.flush()' "$port" "$key" 2>/dev/null && return
     kill "$writer" 2>/dev/null || true
 }
 
-# 1. Into a bootloader: the Daisy one when it's there and wanted, else the STM32's.
 if [[ $(dfu_kind) == none ]]; then
     port=$(find_seed_port | head -1)
     if [[ -n "$port" ]]; then
@@ -92,7 +84,7 @@ if [[ $(dfu_kind) == none ]]; then
             send_key "$port" B
             wait_dfu 6
         else
-            send_key "$port" U # a bootloader build goes to the STM32's DFU; others ignore it
+            send_key "$port" U # ignored except by a bootloader build
             wait_dfu 4
             port=$(find_seed_port | head -1)
             if [[ $(dfu_kind) == none && -n "$port" ]]; then
@@ -112,7 +104,6 @@ if [[ $(dfu_kind) == none ]]; then
     until [[ $(dfu_kind) != none ]]; do sleep 0.5; done
 fi
 
-# 2. Back up the internal flash (through the STM32's DFU), so this can always be undone.
 stamp=$(date +%Y%m%d-%H%M%S)
 backup=""
 if [[ $(dfu_kind) == stm ]]; then
@@ -123,7 +114,7 @@ if [[ $(dfu_kind) == stm ]]; then
 fi
 
 # dfu-util reports an error after a good flash (the STM32 resets on :leave before answering), so
-# success is judged by the download line, as Rocco's Makefile does.
+# success is judged by the download line.
 flash() { # address file
     { dfu-util -d 0483:df11 -a 0 -s "$1:leave" -D "$2" || true; } > "$work/flash.log" 2>&1
     grep -q 'File downloaded successfully' "$work/flash.log" || { echo "Flash failed; see $work/flash.log" >&2; exit 1; }
@@ -135,8 +126,6 @@ if [[ $mode == internal ]]; then
     exit 0
 fi
 
-# 3. Bootloader build: install the Daisy bootloader if the STM32's DFU answered (no bootloader yet, or a
-#    'U'), then back up the QSPI region the app goes into and flash the app through the bootloader.
 if [[ $(dfu_kind) == stm ]]; then
     flash 0x08000000 "$boot_bin"
     echo "Installed the Daisy bootloader. To remove it and put the old firmware back:"
@@ -144,9 +133,16 @@ if [[ $(dfu_kind) == stm ]]; then
     wait_dfu 10
 fi
 [[ $(dfu_kind) == daisy ]] || { echo "The Daisy bootloader did not answer; press RESET and run this again." >&2; exit 1; }
-qspi_backup="$work/backups/qspi-0x90040000-512k-$stamp.bin"
-dfu-util -d 0483:df11 -a 0 -s 0x90040000:524288 -U "$qspi_backup" > "$work/backup.log" 2>&1 \
-    || { cat "$work/backup.log"; echo "QSPI backup failed; not flashing." >&2; exit 1; }
-echo "Backed up the QSPI app region to $qspi_backup"
 flash 0x90040000 "$image"
 echo "Flashed $image. It starts 2 s after power-up (the bootloader's DFU window)."
+
+# The names start with the time, so the last one is the newest.
+previous=$(find "$flashed" -name '*.bin' | sort | tail -1)
+if [[ -z "$previous" ]] || ! cmp -s "$image" "$previous"; then
+    kept="$flashed/$stamp-$(basename "$image" | sed -E 's/^[0-9]{8}-[0-9]{6}-//')"
+    cp "$image" "$kept"
+    echo "Kept a copy in $kept"
+    if [[ -n "$previous" ]]; then
+        echo "To go back to the image flashed from here before it: bash scripts/flash_boot.sh $previous"
+    fi
+fi

@@ -15,10 +15,8 @@ static const ui_knob_def_t k_delay[]   = { {"time","TIME"}, {"feedback","FEEDBAC
 static const ui_knob_def_t k_reverb[]  = { {"decay","DECAY"}, {"predelay","PRE-DELAY"}, {"tone","TONE"}, {"mix","MIX"} };
 static const ui_knob_def_t k_cab[]     = { {"lowcut","LOW CUT"}, {"highcut","HIGH CUT"}, {"level","LEVEL"} };
 
-// The Seed's built-in NAM amps, in its AmpId order (realtime-nam-seed3/models/amps.json); the
-// Seed's HELLO supplies the live names when connected. Amp profiles imported from the SD card
-// are appended at run time (rig/amp_models.c). Each model loads its knobs at the capture's own
-// setting: 50 everywhere, Fender Bright off (see ui_knob_label for what each knob is per amp).
+// In the Seed's AmpId order (seed/models/amps.json). 50
+// is the capture's own setting, with Fender Bright off.
 static const ui_model_def_t m_amp[] = {
     { "Fender Twin65",      "Fender Twin Reverb '65 reissue, clean headroom. NAM A2 capture.", { 50, 50, 50, 50, 0 } },
     { "Vox AC30 Chimey",    "Vox AC30 Custom Classic, chimey top-boost breakup. NAM A2 capture.", { 50, 50, 50, 50, 50 } },
@@ -66,7 +64,7 @@ static const ui_model_def_t m_cab[] = {
     { id_, label_, LV_COLOR_MAKE(((rgb_) >> 16) & 0xff, ((rgb_) >> 8) & 0xff, (rgb_) & 0xff), \
       sub_, fixed_, models_, N_##models_, knobs_, N(knobs_) }
 
-// model counts, spelled out so the FX() macro can pick them up
+// Spelled out so the FX() macro can pick them up.
 #define N_NULL 0
 #define N_m_amp     N(m_amp)
 #define N_m_drive   N(m_drive)
@@ -195,4 +193,3 @@ const ui_ir_shape_t g_ir_shapes[] = {
     { 80, 6500, { { 3200, 6, .35f }, { 1200, -2, .6f }, { 120, 1, .6f } }, 3 },
     { 70, 8000, { { 2800, 3, .7f }, { 600, -1.5f, .7f } }, 2 },
 };
-

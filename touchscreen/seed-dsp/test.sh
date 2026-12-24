@@ -1,5 +1,4 @@
 #!/bin/bash
-# Builds and runs the seed-dsp host tests (clang, AddressSanitizer/UBSan).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 out="$here/../build/seed-dsp"

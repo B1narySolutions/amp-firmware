@@ -2,7 +2,7 @@
 """Fails on code patterns this firmware has measured or ruled against.
 
 Each rule names a pattern and why it is banned in the audio and model code
-(src/audio/, src/models/) or in the build files. To keep a use that is
+(src/audio/, src/models/), the firmware's other code or the build files. To keep a use that is
 deliberate, put a marker on its line or the line above it:
 
     // check-patterns: allow <rule>: <why it is fine here>
@@ -13,10 +13,12 @@ Run with make check-patterns; make check and CI run it too.
 
 import pathlib
 import re
+import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CODE = [p for d in ("src/audio", "src/models") for p in sorted((ROOT / d).glob("*")) if p.suffix in (".cpp", ".h")]
+MAIN = [p for p in sorted((ROOT / "src").rglob("*")) if p.suffix in (".cpp", ".h") and "hwtest" not in p.parts]
 BUILD = [ROOT / "Makefile", *sorted((ROOT / "make").glob("*.mk")), ROOT / "tests/Makefile", *sorted((ROOT / "tests").glob("*.mk"))]
 
 RULES = {
@@ -38,6 +40,17 @@ RULES = {
         "Process runs in the audio callback and must never allocate. Allocate in Reset or a "
         "load path, and allow it there.",
     ),
+    "noexcept": (
+        CODE,
+        re.compile(r"\b(void|bool) Process\((?!.*\bnoexcept\b)[^;]*;"),
+        "Process runs in the audio callback, where an exception must stop the program rather than unwind.",
+    ),
+    "stop-audio": (
+        MAIN,
+        re.compile(r"\bStopAudio\s*\("),
+        "Only the audio callback feeds the watchdog, so stopping audio resets the board. "
+        "Use audio_engine::Pause.",
+    ),
     "fast-math": (
         BUILD,
         re.compile(r"-ffast-math|-Ofast|-funsafe-math-optimizations|-fassociative-math|-freciprocal-math"),
@@ -45,11 +58,12 @@ RULES = {
     ),
 }
 
+LICENSED = re.compile(r"\.(nam|a2l|f32|bin|elf|hex)$|embedded_a2_data\.h$|(^|/)models/(local|download|golden)/")
+
 MARKER = re.compile(r"check-patterns: allow ([\w-]+(?:,\s*[\w-]+)*):\s*\S")
 
 
 def strip_comments(lines, comment):
-    """Returns the lines with comments blanked, so patterns in prose don't count."""
     if comment == "#":
         return [re.sub(r"#.*", "", line) for line in lines]
     code, in_block = [], False
@@ -84,8 +98,17 @@ def allowed(lines, index, rule):
     return False
 
 
+def licensed_files():
+    out = subprocess.run(["git", "ls-files", "--full-name", ":/"], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+    return [path for path in out.splitlines() if LICENSED.search(path)]
+
+
 def main():
     failures = 0
+    for path in licensed_files():
+        print(f"{path}: the amp captures' T3K license forbids redistributing their weights, or firmware "
+              "containing them. Remove it from Git.")
+        failures += 1
     for rule, (files, pattern, why) in RULES.items():
         for path in files:
             if not path.exists():

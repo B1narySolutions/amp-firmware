@@ -1,0 +1,138 @@
+### HELLO from the Seed (seq 0): role 2, boot_id 0x1A2B3C4D, 48000 Hz, 48-sample blocks, 3 built-in amps
+```
+payload 01 02 4D 3C 2B 1A 6E 61 6D 2D 61 32 2D 31 2E 30 00 00 00 00 00 00 80 BB 00 00 30 00 03 01 46 65 6E 64 65 72 20 54 77 69 6E 36 35 00 00 00 00 00 00 00 00 00 00 00 02 56 6F 78 20 41 43 33 30 20 43 68 69 6D 65 79 00 00 00 00 00 00 00 00 00 03 4D 61 72 73 68 61 6C 6C 20 4A 43 4D 38 30 30 20 47 35 00 00 00 00 00 00
+wire    00 03 01 01 01 02 68 11 01 02 4D 3C 2B 1A 6E 61 6D 2D 61 32 2D 31 2E 30 01 01 01 01 01 03 80 BB 01 02 30 10 03 01 46 65 6E 64 65 72 20 54 77 69 6E 36 35 01 01 01 01 01 01 01 01 01 01 11 02 56 6F 78 20 41 43 33 30 20 43 68 69 6D 65 79 01 01 01 01 01 01 01 01 14 03 4D 61 72 73 68 61 6C 6C 20 4A 43 4D 38 30 30 20 47 35 01 01 01 01 01 03 BB EF 00
+```
+
+### HELLO from the ESP32 (seq 0): role 1, no built-ins
+```
+payload 01 01 EE FF C0 00 66 62 64 35 64 39 39 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+wire    00 03 01 01 01 02 1D 06 01 01 EE FF C0 08 66 62 64 35 64 39 39 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 03 B4 13 00
+```
+
+### HEARTBEAT (seq 17): uptime 61 s, 1234 frames received, 2 dropped
+```
+payload 48 EE 00 00 D2 04 00 00 02 00 00 00
+wire    00 04 01 02 11 02 0C 03 48 EE 01 03 D2 04 01 02 02 01 01 03 C4 6E 00
+```
+
+### PING (seq 18): token 42, t_send_us 123456789
+```
+payload 2A 00 00 00 15 CD 5B 07
+wire    00 04 01 03 12 02 08 02 2A 01 01 07 15 CD 5B 07 AD ED 00
+```
+
+### PONG (seq 18): the PING's payload, unchanged
+```
+payload 2A 00 00 00 15 CD 5B 07
+wire    00 04 01 04 12 02 08 02 2A 01 01 07 15 CD 5B 07 A5 27 00
+```
+
+### LOG (seq 19): UTF-8 text, not terminated
+```
+payload 68 65 6C 6C 6F
+wire    00 04 01 06 13 02 05 08 68 65 6C 6C 6F 86 BB 00
+```
+
+### SET_PARAMS (seq 19): amp.gain = 58, amp.treble = 66
+```
+payload 02 00 05 3A 00 03 05 42 00
+wire    00 04 01 10 13 02 09 02 02 03 05 3A 04 03 05 42 03 D2 88 00
+```
+
+### SET_FX_STATE (seq 20): drive on (model 0), amp on (model 2), reverb bypassed
+```
+payload 03 04 01 00 05 01 02 0B 00 00
+wire    00 04 01 11 14 02 0A 04 03 04 01 05 05 01 02 0B 01 03 72 9A 00
+```
+
+### SET_CHAIN (seq 21): gate, comp, drive, amp, chorus, delay, reverb (then CAB)
+```
+payload 07 01 02 04 05 07 0A 0B
+wire    00 04 01 12 15 02 08 0B 07 01 02 04 05 07 0A 0B 89 27 00
+```
+
+### SET_MASTER (seq 22): volume 63, muted
+```
+payload 3F 01
+wire    00 04 01 13 16 02 02 05 3F 01 93 E6 00
+```
+
+### SELECT_MODEL (seq 23): built-in amp 3 (Marshall JCM800 G5)
+```
+payload 01 03 00 00 00 00
+wire    00 04 01 14 17 02 06 03 01 03 01 01 01 03 23 20 00
+```
+
+### SNAPSHOT_BEGIN (seq 24): snapshot 5, reason 1 (peer HELLO)
+```
+payload 05 00 01
+wire    00 04 01 15 18 02 03 02 05 04 01 8E 37 00
+```
+
+### SNAPSHOT_END (seq 31): snapshot 5, 6 state frames sent in between
+```
+payload 05 00 06
+wire    00 04 01 16 1F 02 03 02 05 04 06 58 96 00
+```
+
+### STATUS (seq 40): DSP 55.3 % avg / 56.2 % peak, 0 overruns, built-in amp 1, audio running, snapshot 5 applied
+```
+payload 29 02 32 02 00 00 00 00 01 01 00 00 00 00 04 05 00
+wire    00 04 01 20 28 02 11 05 29 02 32 02 01 01 01 03 01 01 01 01 01 03 04 05 03 A6 E9 00
+```
+
+### METERS (seq 41): input -18.3 dBFS, output -6.2 dBFS, 0 clips
+```
+payload DA F8 94 FD 00 00 00 00
+wire    00 04 01 21 29 02 08 05 DA F8 94 FD 01 01 01 03 B3 4B 00
+```
+
+### SET_TUNER (seq 42): tuner page open, output muted
+```
+payload 01 01
+wire    00 04 01 17 2A 02 02 05 01 01 A0 25 00
+```
+
+### TUNER (seq 43): 82.407 Hz (low E), -23.5 dBFS, clarity 97
+```
+payload E7 41 01 00 D2 F6 61
+wire    00 04 01 22 2B 02 07 04 E7 41 01 06 D2 F6 61 D2 8E 00
+```
+
+### MODEL_BEGIN (seq 50, ack requested): transfer 1, 1871 weights, 7484 bytes, CRC32 0x9C3A5E21
+```
+payload 01 4F 07 3C 1D 00 00 21 5E 3A 9C 4D 79 20 54 4F 4E 45 33 30 30 30 20 41 6D 70 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+wire    00 06 01 30 32 01 2B 06 01 4F 07 3C 1D 01 14 21 5E 3A 9C 4D 79 20 54 4F 4E 45 33 30 30 30 20 41 6D 70 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 03 D3 B7 00
+```
+
+### MODEL_CHUNK (seq 51, ack requested): transfer 1, offset 0, 8 bytes (real chunks carry up to 192)
+```
+payload 01 00 00 00 00 00 00 80 3F 00 00 00 BF
+wire    00 06 01 31 33 01 0D 02 01 01 01 01 01 01 03 80 3F 01 01 04 BF 05 9D 00
+```
+
+### ACK from the Seed (seq 60): MODEL_CHUNK seq 51 OK
+```
+payload 31 33 00
+wire    00 04 01 05 3C 02 03 03 31 33 03 88 FC 00
+```
+
+### MODEL_COMMIT (seq 52): transfer 1
+```
+payload 01 00 00 00 00 00
+wire    00 04 01 32 34 02 06 02 01 01 01 01 01 03 BD 1D 00
+```
+
+### MODEL_ABORT (seq 53): transfer 1, timed out
+```
+payload 01 07 00 00 00 00
+wire    00 04 01 34 35 02 06 03 01 07 01 01 01 03 D8 E4 00
+```
+
+### MODEL_RESULT (seq 61): transfer 1 OK, Seed computed CRC32 0x9C3A5E21
+```
+payload 01 00 21 5E 3A 9C
+wire    00 04 01 33 3D 02 06 02 01 07 21 5E 3A 9C A4 4C 00
+```
+
