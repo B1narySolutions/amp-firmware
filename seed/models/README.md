@@ -31,7 +31,7 @@ link `pow`.
   with the input anywhere from −12 to 0 dBFS peak. The Randall, a high-gain amp
   that compresses hard, falls up to about 3 LU behind them at 0 dBFS peak.
 
-`local/` holds the downloaded A2-Lite models used by the firmware.
+`models/local/` holds the downloaded A2-Lite models used by the firmware.
 
 Run `make download-models` from `seed/` to obtain them.
 These files are Git-ignored. Their T3K licenses permit local use but require
