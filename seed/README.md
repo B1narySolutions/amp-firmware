@@ -140,9 +140,10 @@ The firmware prints one status line per second:
 --- amps: 0=bypass 1=Twin65 2=AC30 3=JCM800 4=Princeton 5=Randall | C=cabinet EQ | + and - = volume
 --- effects: G=gate K=compressor O=Tube Screamer M=Big Muff H=chorus D=delay R=hall reverb S=spring reverb
 --- update: B=Daisy bootloader U=STM32 DFU
-[active Fender Twin65      ]  cab on   avg  55% ( 552 us)  peak  56% ( 562 us)  headroom   438 us  blocks 1000  overruns 0  battery 11420 mV
+--- battery: 11420 mV
+[active Fender Twin65      ]  cab on   avg  55% ( 552 us)  peak  56% ( 562 us)  headroom   438 us  blocks 1000  overruns 0
 >>> bypass
-[bypass -                 ]  cab -    avg   0% (   3 us)  peak   0% (   3 us)  headroom   997 us  blocks 1000  overruns 0  battery 11420 mV
+[bypass -                 ]  cab -    avg   0% (   3 us)  peak   0% (   3 us)  headroom   997 us  blocks 1000  overruns 0
 ```
 
 | Field | Meaning |
@@ -154,9 +155,9 @@ The firmware prints one status line per second:
 | `headroom` | Budget minus peak: how much slower the callback could get before an overrun. Negative means an overrun happened. |
 | `blocks` | Callbacks in the last second (1000 at 48 samples per block and 48 kHz). |
 | `overruns` | Callbacks that exceeded the budget in the last second. A `>>> OVERRUN` line follows when there were any. |
-| `battery` | The battery's voltage, averaged over about a second; 0 without a battery. |
 
-The header repeats every 20 lines, and `>>>` lines record model switches,
+The header repeats every 20 lines with the battery's voltage (0 without a
+battery), and `>>>` lines record model switches,
 bypass, and cabinet toggles. Two more give the board's state at startup and
 when it changes:
 
