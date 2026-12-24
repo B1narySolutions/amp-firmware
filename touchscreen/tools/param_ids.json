@@ -7,6 +7,7 @@
   "params": {
     "master.volume":    { "id": "0x0001", "meaning": "Master output volume. Sent as SET_MASTER; listed here for completeness." },
     "master.mute":      { "id": "0x0002", "meaning": "Hard mute of the output (1 = muted). Sent as SET_MASTER." },
+    "aux.volume":       { "id": "0x0003", "meaning": "Level of the AUX input in the mix (100 = the board's loss made up in full)." },
 
     "gate.thresh":      { "id": "0x0100", "meaning": "Noise gate threshold: below this level the gate closes." },
     "gate.attack":      { "id": "0x0101", "meaning": "Noise gate attack: how fast it opens." },

@@ -246,6 +246,11 @@ void test_receiver(void) {
     CHECK(slp_tuner_unpack(last_out(SLP_TUNER)->payload, last_out(SLP_TUNER)->len, &tn_out) && tn_out.freq_mhz == 110000 &&
           tn_out.level_cdb == -1800 && tn_out.clarity == 95);
 
+    const slp_battery_t bat = { 11420 };
+    slp_rx_send_battery(&r, &bat);
+    slp_battery_t bat_out;
+    CHECK(slp_battery_unpack(last_out(SLP_BATTERY)->payload, last_out(SLP_BATTERY)->len, &bat_out) && bat_out.millivolts == 11420);
+
     uint8_t junk[4096];
     for (size_t i = 0; i < sizeof(junk); i++) junk[i] = (uint8_t)(test_rand(&seed) % 8 == 0 ? 0 : test_rand(&seed));
     slp_rx_feed(&r, junk, sizeof(junk));

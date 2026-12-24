@@ -245,6 +245,8 @@ static void test_messages(void) {
         CHECK(!slp_set_tuner_unpack(bad, 2, &out));
     }
 
+    slp_battery_t bt = { 11420 };
+    ROUND_TRIP(battery, bt, b->millivolts == 11420);
     slp_tuner_t tn = { 82407, -2350, 97 }; // the low E at -23.5 dBFS
     ROUND_TRIP(tuner, tn, b->freq_mhz == 82407 && b->level_cdb == -2350 && b->clarity == 97);
     slp_tuner_t tn0 = { 0, SLP_METER_SILENCE, 0 };

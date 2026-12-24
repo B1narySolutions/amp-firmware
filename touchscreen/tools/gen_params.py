@@ -83,7 +83,7 @@ def check_registry(reg, ui):
     for key in sorted(ui_keys - set(reg["params"])):
         problems.append(f"knob '{key}' has no id (run gen_params.py --assign)")
     for key in sorted(set(reg["params"]) - ui_keys):
-        if not key.startswith("master."):
+        if not key.startswith(("master.", "aux.")):
             problems.append(f"'{key}' is in the registry but not in the UI (move it to 'retired', never delete)")
     return problems
 
@@ -116,7 +116,8 @@ def render_fw_header(reg, ui):
              "// Do not edit; change the registry or the UI and rerun the script.",
              "#pragma once", "#include <stdint.h>", "",
              "#define PARAM_ID_MASTER_VOLUME " + reg["params"]["master.volume"]["id"],
-             "#define PARAM_ID_MASTER_MUTE   " + reg["params"]["master.mute"]["id"], "",
+             "#define PARAM_ID_MASTER_MUTE   " + reg["params"]["master.mute"]["id"],
+             "#define PARAM_ID_AUX_VOLUME    " + reg["params"]["aux.volume"]["id"], "",
              "// Wire effect id (SLP_FX_*) per FX_* index in ui_effects_data.h.",
              f"static const uint8_t k_fx_wire_id[{len(ui)}] = {{"]
     lines += [f"    {reg['effects'][eid]:>2}, // {enum}" for enum, eid, _ in ui]

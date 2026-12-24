@@ -78,9 +78,7 @@ void amp_encoder_process(void) {
             else
                 rig_set_master_volume(rig()->master_volume + event.delta, RIG_SRC_KNOB);
         } else if (event.focus == __atomic_load_n(&focus_token, __ATOMIC_RELAXED)) {
-            uint8_t fx, knob;
-            if (ui_vertical_slider_target(&fx, &knob))
-                rig_set_knob(fx, knob, g_knob_values[fx][knob] + event.delta, RIG_SRC_KNOB);
+            ui_vertical_slider_turn(event.delta);
         }
     }
 }

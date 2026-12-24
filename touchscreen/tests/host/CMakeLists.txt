@@ -22,8 +22,9 @@ target_compile_definitions(slp PUBLIC SLP_RX_TUNER)
 target_compile_options(slp PRIVATE ${WARN} ${SAN})
 set_property(TARGET slp PROPERTY C_STANDARD 99)
 
-add_executable(host_tests main.c test_proto.c test_fuzz.c test_coalesce.c test_nam.c test_receiver.c test_tuner_note.c
-    "${CMAKE_CURRENT_LIST_DIR}/../../firmware/main/ui/tuner_note.c")
+add_executable(host_tests main.c test_proto.c test_fuzz.c test_coalesce.c test_nam.c test_receiver.c test_tuner_note.c test_battery_level.c
+    "${CMAKE_CURRENT_LIST_DIR}/../../firmware/main/ui/tuner_note.c"
+    "${CMAKE_CURRENT_LIST_DIR}/../../firmware/main/ui/battery_level.c")
 target_include_directories(host_tests PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../../firmware/main/ui")
 target_compile_definitions(host_tests PRIVATE REPO_ROOT="${REPO_ROOT}")
 target_link_libraries(host_tests PRIVATE slp)

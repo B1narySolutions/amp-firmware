@@ -152,7 +152,7 @@ void ReportIfDue(daisy::DaisySeed &seed, const StatusSnapshot &snapshot) {
 
     const char *mode = snapshot.bypass ? "bypass" : (snapshot.model_ready ? "active" : "failed");
     const char *cabinet = !active ? "-" : snapshot.cabinet_enabled ? "on" : "off";
-    daisy::DaisySeed::PrintLine("[%-6s %-18s]  cab %-3s  avg %3lu%% (%4lu us)  peak %3lu%% (%4lu us)  headroom %5ld us  blocks %4lu  overruns %lu", mode, active ? (snapshot.uploaded ? "SD profile" : AmpName(snapshot.selected_amp)) : "-", cabinet, static_cast<unsigned long>(avg_pct), static_cast<unsigned long>(avg_us), static_cast<unsigned long>(peak_pct), static_cast<unsigned long>(max_us), static_cast<long>(headroom_us), static_cast<unsigned long>(callbacks), static_cast<unsigned long>(overrun_count));
+    daisy::DaisySeed::PrintLine("[%-6s %-18s]  cab %-3s  avg %3lu%% (%4lu us)  peak %3lu%% (%4lu us)  headroom %5ld us  blocks %4lu  overruns %lu  battery %lu mV", mode, active ? (snapshot.uploaded ? "SD profile" : AmpName(snapshot.selected_amp)) : "-", cabinet, static_cast<unsigned long>(avg_pct), static_cast<unsigned long>(avg_us), static_cast<unsigned long>(peak_pct), static_cast<unsigned long>(max_us), static_cast<long>(headroom_us), static_cast<unsigned long>(callbacks), static_cast<unsigned long>(overrun_count), static_cast<unsigned long>(snapshot.battery_volts * 1000.0f + 0.5f));
     if (overrun_count)
         daisy::DaisySeed::PrintLine(">>> OVERRUN: %lu audio blocks took longer than %lu us", static_cast<unsigned long>(overrun_count), static_cast<unsigned long>(kBlockBudgetUs));
     ReportBoard(snapshot);

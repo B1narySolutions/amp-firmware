@@ -59,7 +59,7 @@ $(CONTROLS_TEST_BIN): tests/output_controls_test.cpp tests/audio_stimulus.h test
 	@mkdir -p $(@D)
 	$(CXX) $(FLAGS) $(INCLUDES) tests/output_controls_test.cpp src/audio/output_controls.cpp -o $@
 
-$(BOARD_TEST_BIN): tests/board_test.cpp tests/allocation_guard.h src/board/supply_gate.h src/board/debounce.h src/board/output_stage.h src/audio/audio_format.h tests/Makefile
+$(BOARD_TEST_BIN): tests/board_test.cpp tests/allocation_guard.h src/board/supply_gate.h src/board/debounce.h src/board/output_stage.h src/board/battery_sense.h src/audio/aux_input.h src/audio/audio_format.h tests/Makefile
 	@mkdir -p $(@D)
 	$(CXX) $(FLAGS) $(INCLUDES) tests/board_test.cpp -o $@
 

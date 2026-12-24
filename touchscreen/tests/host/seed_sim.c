@@ -192,7 +192,7 @@ int main(int argc, char **argv) {
     };
     static slp_receiver_t r;
     slp_rx_init(&r, &cfg);
-    uint32_t next_status = 0, next_meters = 0;
+    uint32_t next_status = 0, next_meters = 0, next_battery = 0;
     printf("seed_sim on %s: slp_receiver.c, SIMULATED audio\n", port);
     while (now_ms(NULL) < seconds * 1000) {
         uint8_t buf[512];
@@ -210,6 +210,11 @@ int main(int argc, char **argv) {
             const slp_meters_t m = { -2400, -1800, 0 };
             slp_rx_send_meters(&r, &m);
             next_meters = now + 33;
+        }
+        if (slp_rx_link_up(&r) && now >= next_battery) {
+            const slp_battery_t b = { 11420 };
+            slp_rx_send_battery(&r, &b);
+            next_battery = now + SLP_BATTERY_PERIOD_MS;
         }
     }
     printf("summary: %lu frames received, %lu dropped, %lu param updates, %lu frames sent, last snapshot applied %u\n",

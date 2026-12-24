@@ -31,6 +31,8 @@ typedef struct {
     uint8_t  active_kind;        // SLP_MODEL_*
     uint8_t  active_builtin;     // AmpId
     uint32_t active_hash;        // CRC32
+    bool     battery_valid;
+    uint16_t battery_mv;         // the amp's battery; 0 = none connected
     uint8_t  upload_state;       // SEED_UPLOAD_*
     uint8_t  upload_pct;
     uint32_t upload_hash;

@@ -12,20 +12,32 @@ static lv_obj_t *s_value_label;
 static lv_obj_t *s_slider;
 static uint8_t s_target_fx;
 static uint8_t s_target_knob;
+static bool s_target_aux;   // then the two above mean nothing
 static bool s_visible;
+
+static int32_t target_value(void) {
+    return s_target_aux ? rig()->aux_volume : g_knob_values[s_target_fx][s_target_knob];
+}
+
+static void set_target(int32_t value, rig_src_t src) {
+    if (s_target_aux) rig_set_aux_volume(value, src);
+    else rig_set_knob(s_target_fx, s_target_knob, value, src);
+}
 
 static void set_value_text(int32_t value) {
     char text[16];
-    ui_knob_value_text(s_target_fx, s_target_knob, value, text, sizeof(text));
+    if (s_target_aux) lv_snprintf(text, sizeof(text), "%d%%", (int)value);
+    else ui_knob_value_text(s_target_fx, s_target_knob, value, text, sizeof(text));
     lv_label_set_text(s_value_label, text);
 }
 
 static void apply_value(int32_t value) {
     value = value < 0 ? 0 : (value > 100 ? 100 : value);
-    rig_set_knob(s_target_fx, s_target_knob, value, RIG_SRC_UI);
+    set_target(value, RIG_SRC_UI);
     set_value_text(value);
     lv_slider_set_value(s_slider, value, LV_ANIM_OFF);
-    ui_main_on_knob_changed(s_target_fx, s_target_knob);
+    if (s_target_aux) ui_main_on_aux_changed();
+    else ui_main_on_knob_changed(s_target_fx, s_target_knob);
 }
 
 static void backdrop_event_cb(lv_event_t *e) {
@@ -43,12 +55,12 @@ static void slider_value_changed_cb(lv_event_t *e) {
 
 static void minus_btn_cb(lv_event_t *e) {
     if (lv_event_get_code(e) == LV_EVENT_CLICKED)
-        apply_value(g_knob_values[s_target_fx][s_target_knob] - 1);
+        apply_value(target_value() - 1);
 }
 
 static void plus_btn_cb(lv_event_t *e) {
     if (lv_event_get_code(e) == LV_EVENT_CLICKED)
-        apply_value(g_knob_values[s_target_fx][s_target_knob] + 1);
+        apply_value(target_value() + 1);
 }
 
 void ui_vertical_slider_init(lv_obj_t *screen) {
@@ -137,41 +149,45 @@ void ui_vertical_slider_init(lv_obj_t *screen) {
     lv_obj_set_style_text_color(hint, UI_COLOR_TEXT_MUTED, 0);
 }
 
-void ui_vertical_slider_show(uint8_t fx_index, uint8_t knob_index) {
-    const ui_effect_def_t *def = &g_effects[fx_index];
-    int32_t value = g_knob_values[fx_index][knob_index];
-
-    s_target_fx = fx_index;
-    s_target_knob = knob_index;
-
-    lv_label_set_text(s_label, ui_knob_label(fx_index, knob_index));
-    set_value_text(value);
-    lv_obj_set_style_text_color(s_value_label, def->color, 0);
-    lv_slider_set_value(s_slider, value, LV_ANIM_OFF);
-    lv_obj_set_style_bg_color(s_slider, def->color, LV_PART_INDICATOR);
-    lv_obj_set_style_border_color(s_slider, def->color, LV_PART_KNOB);
+static void show(const char *label, lv_color_t color) {
+    lv_label_set_text(s_label, label);
+    set_value_text(target_value());
+    lv_obj_set_style_text_color(s_value_label, color, 0);
+    lv_slider_set_value(s_slider, target_value(), LV_ANIM_OFF);
+    lv_obj_set_style_bg_color(s_slider, color, LV_PART_INDICATOR);
+    lv_obj_set_style_border_color(s_slider, color, LV_PART_KNOB);
 
     lv_obj_clear_flag(s_backdrop, LV_OBJ_FLAG_HIDDEN);
     s_visible = true;
     amp_encoder_set_popup(true);
 }
 
+void ui_vertical_slider_show(uint8_t fx_index, uint8_t knob_index) {
+    s_target_aux = false;
+    s_target_fx = fx_index;
+    s_target_knob = knob_index;
+    show(ui_knob_label(fx_index, knob_index), g_effects[fx_index].color);
+}
+
+void ui_vertical_slider_show_aux(void) {
+    s_target_aux = true;
+    show("AUX VOLUME", UI_COLOR_ACCENT);
+}
+
 void ui_vertical_slider_hide(void) {
     lv_obj_add_flag(s_backdrop, LV_OBJ_FLAG_HIDDEN);
     s_visible = false;
     amp_encoder_set_popup(false);
+    if (s_target_aux) ui_main_on_aux_closed();
 }
 
-bool ui_vertical_slider_target(uint8_t *fx_index, uint8_t *knob_index) {
-    if (!s_visible) return false;
-    *fx_index = s_target_fx;
-    *knob_index = s_target_knob;
-    return true;
+void ui_vertical_slider_turn(int32_t delta) {
+    if (s_visible) set_target(target_value() + delta, RIG_SRC_KNOB);
 }
 
 void ui_vertical_slider_refresh(void) {
     if (!s_visible) return;
-    const int32_t value = g_knob_values[s_target_fx][s_target_knob];
+    const int32_t value = target_value();
     set_value_text(value);
     lv_slider_set_value(s_slider, value, LV_ANIM_OFF); // emits no VALUE_CHANGED: no echo
 }

@@ -1,5 +1,6 @@
 #include "ui_main.h"
 #include "ui_tuner.h"
+#include "ui_battery.h"
 #include "amp_encoder.h"
 #include "ui_theme.h"
 #include "ui_effects_data.h"
@@ -42,6 +43,7 @@ static lv_obj_t *s_preset_group, *s_save_btn;
 static lv_obj_t *s_meter_in, *s_meter_out, *s_meter_mock;
 static lv_obj_t *s_master_slider, *s_master_value;
 static lv_obj_t *s_mute_btn, *s_mute_label;
+static lv_obj_t *s_aux_label;
 static lv_obj_t *s_settings_backdrop, *s_backlight_slider, *s_backlight_value;
 static lv_obj_t *s_drawer_backdrop;
 static lv_obj_t *s_preset_names[UI_PRESET_COUNT];
@@ -94,6 +96,7 @@ typedef struct {
     uint8_t backlight_pct;
     uint8_t reserved[2];        // keeps seed_only where already saved settings have it
     uint8_t seed_only;          // added later: older firmware saved only the first three bytes
+    uint8_t aux_volume;         // added later still
 } saved_settings_t;
 _Static_assert(offsetof(saved_settings_t, seed_only) == 3, "Saved settings would be misread");
 
@@ -162,7 +165,8 @@ static void load_saved_state(void) {
     if (err == ESP_OK && len == sizeof(r) && r.model[FX_DELAY] == 2) r.model[FX_DELAY] = 0;
     if (err == ESP_OK && len == sizeof(r) && rig_is_valid(&r)) {
         rig_full_t full = { .r = { .chain_len = r.chain_len, .master_volume = r.master_volume,
-                                   .amp_sd_hash = r.amp_sd_hash } };
+                                   .amp_sd_hash = r.amp_sd_hash,
+                                   .aux_volume = rig()->aux_volume } };
         memcpy(full.r.chain, r.chain, sizeof(full.r.chain));
         for (int fx = 0; fx < UI_EFFECT_COUNT; fx++) {
             full.r.on[fx] = r.on[fx] || fx == FX_CAB;
@@ -181,12 +185,14 @@ static void load_saved_state(void) {
     if (nvs_get_blob(h, NVS_KEY_SET, &st, &len) == ESP_OK && len >= 3 && len <= sizeof(st)) {
         board_set_backlight_pct(st.backlight_pct);
         s_seed_only = st.seed_only;
+        if (len > offsetof(saved_settings_t, aux_volume)) rig_set_aux_volume(st.aux_volume, RIG_SRC_BOOT);
     }
     nvs_close(h);
 }
 
 static void save_settings(void) {
-    saved_settings_t st = { .backlight_pct = board_get_backlight_pct(), .seed_only = s_seed_only };
+    saved_settings_t st = { .backlight_pct = board_get_backlight_pct(), .seed_only = s_seed_only,
+                            .aux_volume = (uint8_t)rig()->aux_volume };
     nvs_handle_t h;
     if (nvs_open(NVS_NS, NVS_READWRITE, &h) != ESP_OK) return;
     if (nvs_set_blob(h, NVS_KEY_SET, &st, sizeof(st)) == ESP_OK) nvs_commit(h);
@@ -368,7 +374,8 @@ void ui_main_on_knob_changed(uint8_t fx_index, uint8_t knob_index) {
 // One change, so the Seed gets exactly one snapshot.
 static void apply_preset(const ui_preset_t *p) {
     rig_full_t full = { .r = { .chain_len = p->chain_len,
-                               .master_volume = rig()->master_volume, .muted = rig()->muted } };
+                               .master_volume = rig()->master_volume, .muted = rig()->muted,
+                               .aux_volume = rig()->aux_volume } };
     memcpy(full.r.chain, p->chain, sizeof(full.r.chain));
     for (int fx = 0; fx < UI_EFFECT_COUNT; fx++) {
         full.r.on[fx] = (p->on_mask & (1u << fx)) || fx == FX_CAB;
@@ -421,7 +428,13 @@ static void build_top_bar(lv_obj_t *screen) {
     lv_obj_set_style_radius(s_edited_badge, 5, 0);
     lv_obj_add_flag(s_edited_badge, LV_OBJ_FLAG_HIDDEN);
 
-    lv_obj_t *save_btn = lv_button_create(bar);
+    // It fills the bar, so the battery stays at the right when the preset name is hidden.
+    lv_obj_t *right = make_row(bar, 20);
+    lv_obj_set_flex_grow(right, 1);
+    lv_obj_set_flex_align(right, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    ui_battery_create(right);
+
+    lv_obj_t *save_btn = lv_button_create(right);
     s_save_btn = save_btn;
     lv_obj_set_size(save_btn, 100, 38);
     lv_obj_set_style_bg_color(save_btn, UI_COLOR_ACCENT, 0);
@@ -748,6 +761,7 @@ static void meter_timer_cb(lv_timer_t *t) {
         else lv_obj_add_flag(s_tuner_btn, LV_OBJ_FLAG_HIDDEN);
     }
     amp_encoder_process();
+    ui_battery_refresh();
     apply_external_changes();
     amp_models_sync_from_seed();
     if (s_selected_fx == FX_AMP && !s_seed_only) {
@@ -908,6 +922,13 @@ static void mute_btn_cb(lv_event_t *e) {
     refresh_master();
 }
 
+static void refresh_aux(void) { lv_label_set_text_fmt(s_aux_label, "AUX %d%%", (int)rig()->aux_volume); }
+
+static void aux_btn_cb(lv_event_t *e) { (void)e; ui_vertical_slider_show_aux(); }
+
+void ui_main_on_aux_changed(void) { refresh_aux(); }
+void ui_main_on_aux_closed(void) { save_settings(); }
+
 static void build_bottom_bar(lv_obj_t *screen) {
     lv_obj_t *bar = lv_obj_create(screen);
     lv_obj_remove_style_all(bar);
@@ -928,6 +949,9 @@ static void build_bottom_bar(lv_obj_t *screen) {
     make_ghost_btn(bar, "Settings", 110, settings_btn_cb);
     s_tuner_btn = make_ghost_btn(bar, "Tuner", 110, tuner_btn_cb);
     lv_obj_add_flag(s_tuner_btn, LV_OBJ_FLAG_HIDDEN);
+
+    s_aux_label = lv_obj_get_child(make_ghost_btn(bar, "", 110, aux_btn_cb), 0);
+    refresh_aux();
 
     lv_obj_t *master = make_row(bar, 16);
     lv_obj_set_flex_grow(master, 1);
@@ -1003,7 +1027,7 @@ static void build_settings_overlay(lv_obj_t *screen) {
 
     lv_obj_t *seed_row = make_setting_row(card, "Seed controls only");
     s_seed_only_switch = make_pill_switch(seed_row, s_seed_only, seed_only_switch_cb, &s_seed_only_knob);
-    lv_obj_t *hint = make_label(card, "Show only what the Seed runs today: amp model, amp on/off, master and mute. "
+    lv_obj_t *hint = make_label(card, "Show only what the Seed runs today: amp model, amp on/off, AUX, master and mute. "
                                       "Other effects keep their settings and come back when this is off.",
                                 &lv_font_montserrat_12, UI_COLOR_TEXT_MUTED);
     lv_obj_set_width(hint, LV_PCT(100));
@@ -1595,6 +1619,10 @@ static void apply_external_changes(void) {
     if (dirty & RIG_DIRTY_MASTER) {
         lv_slider_set_value(s_master_slider, rig()->muted ? 0 : rig()->master_volume, LV_ANIM_OFF);
         refresh_master();
+    }
+    if (dirty & RIG_DIRTY_AUX) {
+        refresh_aux();
+        ui_vertical_slider_refresh();
     }
     if (dirty & RIG_DIRTY_PARAMS) {
         const uint8_t n = g_effects[s_selected_fx].knob_count;

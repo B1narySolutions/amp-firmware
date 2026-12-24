@@ -6,9 +6,9 @@
 void ui_vertical_slider_init(lv_obj_t *screen);
 
 void ui_vertical_slider_show(uint8_t fx_index, uint8_t knob_index);
+void ui_vertical_slider_show_aux(void);
 void ui_vertical_slider_hide(void);
 
-// Safe from any task. Returns false while the popup is closed.
-bool ui_vertical_slider_target(uint8_t *fx_index, uint8_t *knob_index);
-// LVGL task only.
+// The physical knob: LVGL task only. Does nothing while the popup is closed.
+void ui_vertical_slider_turn(int32_t delta);
 void ui_vertical_slider_refresh(void);

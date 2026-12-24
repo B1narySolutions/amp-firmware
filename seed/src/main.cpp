@@ -55,6 +55,7 @@ static void InitTouchscreenLink() {
     touchscreen_link::Handlers handlers;
     handlers.select_amp = [](uint32_t command) { amp_selection.Request(command); };
     handlers.set_master_gain = audio_engine::SetMasterGain;
+    handlers.set_aux_gain = audio_engine::SetAuxGain;
     handlers.rig = &audio_engine::Effects();
     touchscreen_link::Init(handlers);
 }
@@ -82,6 +83,7 @@ static void ReportStatus() {
     snapshot.supply_good = board.supply_good;
     snapshot.headphones_in = board.headphones_in;
     snapshot.supply_volts = board.supply_volts;
+    snapshot.battery_volts = board.battery_volts;
     diagnostics::ReportIfDue(seed, snapshot);
 }
 
@@ -97,6 +99,7 @@ static void SendTelemetry() {
     status.amp = state.amp;
     status.uploaded = state.uploaded;
     status.uploaded_hash = state.uploaded_hash;
+    status.battery_volts = audio_engine::ReadBoard().battery_volts;
     touchscreen_link::SendTelemetry(status);
 }
 

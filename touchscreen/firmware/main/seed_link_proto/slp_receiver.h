@@ -73,6 +73,8 @@ void slp_rx_send_status(slp_receiver_t *r, const slp_status_t *st);
 void slp_rx_send_meters(slp_receiver_t *r, const slp_meters_t *m);
 // About 20 times a second while the tuner is on.
 void slp_rx_send_tuner(slp_receiver_t *r, const slp_tuner_t *m);
+// Every SLP_BATTERY_PERIOD_MS.
+void slp_rx_send_battery(slp_receiver_t *r, const slp_battery_t *m);
 void slp_rx_send_log(slp_receiver_t *r, const char *text);
 bool slp_rx_link_up(const slp_receiver_t *r);
 

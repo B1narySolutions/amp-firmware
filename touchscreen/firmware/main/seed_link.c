@@ -30,6 +30,7 @@ static const char *TAG = "seed_link";
 #define LINK_TIMEOUT_US       (SLP_LINK_TIMEOUT_MS * 1000)
 #define SNAPSHOT_PERIOD_US    5000000
 #define METERS_STALE_US       1000000
+#define BATTERY_STALE_US      (3500 * SLP_BATTERY_PERIOD_MS)  // three lost in a row
 #define SNAPSHOT_CONFIRM_US   700000   // STATUS comes at 2 Hz; allow one period plus slack
 #define RESYNC_MIN_GAP_US     1000000
 #define COALESCE_MS           10
@@ -84,6 +85,7 @@ typedef struct {
     bool peer_known;            // we've had a HELLO since boot (peer_boot_id is valid)
     uint32_t peer_boot_id;
     int64_t last_rx_us, last_meters_us;
+    int64_t last_battery_us;    // 0 = none since the Seed booted
     int64_t next_tuner_us;
     int64_t next_hello_us, next_heartbeat_us, next_snapshot_us;
     uint8_t want_snapshot;      // SLP_SNAP_* reason, 0 = none
@@ -185,6 +187,8 @@ static void send_params(const slp_set_params_t *sp) {
 }
 
 static unsigned slot_of(int fx, int knob) { return (unsigned)(fx * UI_MAX_KNOBS + knob); }
+#define AUX_SLOT (UI_EFFECT_COUNT * UI_MAX_KNOBS)
+_Static_assert(AUX_SLOT < SLP_COAL_SLOTS, "The coalescer has no slot left for the AUX volume");
 
 static void send_snapshot(uint8_t reason) {
     rig_full_t r;
@@ -199,7 +203,8 @@ static void send_snapshot(uint8_t reason) {
     send_master(&r.r);
     uint8_t frames = 4;
 
-    slp_set_params_t sp = { 0 };
+    slp_set_params_t sp = { .count = 1, .params = { { PARAM_ID_AUX_VOLUME, (int16_t)r.r.aux_volume } } };
+    slp_coal_set(&L->coal, AUX_SLOT, PARAM_ID_AUX_VOLUME, (int16_t)r.r.aux_volume);
     for (int fx = 0; fx < UI_EFFECT_COUNT; fx++) {
         for (int k = 0; k < UI_MAX_KNOBS; k++) {
             if (!k_param_id[fx][k]) continue;
@@ -246,6 +251,11 @@ static void take_rig_changes(void) {
                 if ((knobs >> slot) & 1u) slp_coal_set(&L->coal, slot, k_param_id[fx][k], (int16_t)r.knobs[fx][k]);
             }
         }
+    }
+    if (dirty & RIG_DIRTY_AUX) {
+        rig_full_t r;
+        rig_get_full(&r);
+        slp_coal_set(&L->coal, AUX_SLOT, PARAM_ID_AUX_VOLUME, (int16_t)r.r.aux_volume);
     }
     if (dirty & RIG_DIRTY_SNAPSHOT) L->want_snapshot = SLP_SNAP_PRESET;
     if (dirty & RIG_DIRTY_CHAIN) L->pend_chain = true;
@@ -483,6 +493,7 @@ static void on_hello(const slp_frame_t *f) {
     if (is_new) {
         // Its counters restart from zero, and a base kept from before would wrap them.
         L->clip_base = L->overrun_base = 0;
+        L->last_battery_us = 0;
         s_stats.status_valid = false;
         s_stats.dsp_cpu_pct = s_stats.dsp_cpu_peak_pct = 0;
         s_stats.dsp_overruns = s_stats.clip_count = 0;
@@ -594,6 +605,15 @@ static void on_frame(const slp_frame_t *f) {
         s_tuner.clarity = t.clarity;
         s_tuner.seq++;
         s_tuner_at = now;
+        portEXIT_CRITICAL(&s_mux);
+        break;
+    }
+    case SLP_BATTERY: {
+        slp_battery_t b;
+        if (!slp_battery_unpack(f->payload, f->len, &b)) break;
+        L->last_battery_us = now;
+        portENTER_CRITICAL(&s_mux);
+        s_stats.battery_mv = b.millivolts;
         portEXIT_CRITICAL(&s_mux);
         break;
     }
@@ -718,9 +738,11 @@ static void link_task(void *arg) {
         }
 
         const bool meters_fresh = L->peer_heard && now - L->last_meters_us < METERS_STALE_US;
+        const bool battery_fresh = L->peer_heard && L->last_battery_us && now - L->last_battery_us < BATTERY_STALE_US;
         portENTER_CRITICAL(&s_mux);
         s_stats.connected = L->peer_heard;
         s_stats.meters_valid = meters_fresh;
+        s_stats.battery_valid = battery_fresh;
         s_stats.link_errors = slp_decoder_errors(&L->dec) + L->uart_frame_errors - L->err_base;
         portEXIT_CRITICAL(&s_mux);
     }

@@ -5,6 +5,7 @@
 
 #define PARAM_ID_MASTER_VOLUME 0x0001
 #define PARAM_ID_MASTER_MUTE   0x0002
+#define PARAM_ID_AUX_VOLUME    0x0003
 
 // Wire effect id (SLP_FX_*) per FX_* index in ui_effects_data.h.
 static const uint8_t k_fx_wire_id[12] = {
