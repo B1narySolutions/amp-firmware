@@ -23,7 +23,10 @@ def lookup(results, path):
 def evaluate(results, limits_path):
     """SKIP means the test didn't run, e.g. no loopback cable or no firmware check."""
     checks = []
+    into_aux = lookup(results, "tests.routing.loop") in ("J4 to J2", "J5 to J2")
     for limit in json.loads(limits_path.read_text())["checks"]:
+        if into_aux:
+            limit = {**limit, **limit.get("into_aux", {})}
         value = lookup(results, limit["path"])
         if value is MISSING:
             status, text = "SKIP", "not measured"
@@ -131,7 +134,7 @@ def markdown(results, checks, plots):
 
     routing = tests.get("routing")
     if routing:
-        lines += ["", "## Setup found", "", f"Loopback {'found' if routing['loopback'] else '**not found**'}: output {routing['output']} → input {routing['input']}, loop gain {routing['loop_gain_db']} dB."]
+        lines += ["", "## Setup found", "", f"Loopback {'found' if routing['loopback'] else '**not found**'}: {routing['loop'] or 'strongest path'} (output {routing['output']} → input {routing['input']}), loop gain {routing['loop_gain_db']} dB."]
         lines.append("Gains (dB): " + ", ".join(f"{k} {v}" for k, v in routing["gain_matrix_db"].items()))
     if "noise" in tests:
         n, nl = tests["noise"], tests["noise_load"]
@@ -146,8 +149,9 @@ def markdown(results, checks, plots):
     if "continuity" in tests:
         c = tests["continuity"]
         lines += ["", "## Continuity", "", f"{c['glitches']} glitches in {c['seconds']} s with the CPU at {c['load_percent']} % (residual {c['residual_dbfs']} dBFS, threshold {c['threshold_dbfs']} dBFS)."]
-    if "knobs" in tests:
-        lines += ["", "## Knobs", ""] + [f"- {k}: at {v['mean_percent']} %, noise {v['std_percent']} % rms, {v['peak_to_peak_percent']} % peak to peak ({v['std_lsb']} LSB rms)" for k, v in tests["knobs"].items()]
+    if "supply" in tests:
+        supply, detect = tests["supply"], tests["headphone_detect"]
+        lines += ["", "## Board signals", "", f"- +5V: {supply['mean_v']} V, {supply['peak_to_peak_v']} V peak to peak", f"- Headphone detect: {'plug in J4' if detect['plugged_in'] else 'J4 empty'}, {detect['changes']} changes"]
     if "timing" in tests:
         t = tests["timing"]
         lines += ["", f"Test firmware callbacks: {t['callbacks']}, worst {t['max_us']} us, {t['overruns']} overruns."]

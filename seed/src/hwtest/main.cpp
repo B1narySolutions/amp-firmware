@@ -1,16 +1,20 @@
 // Plays and records for the host suite in hwtest/, which does all the analysis.
 //
 // Protocol: newline-terminated text commands, one reply line each.
-//   id              HWTEST proto=1 ... (board, rates, limits, SDRAM check)
+//   id              HWTEST proto=2 ... (board, rates, limits, SDRAM check, +5V)
 //   put <frames>    then frames * 2 float32 (L, R interleaved, little-endian)
 //                   as raw bytes; replies OK put <frames> crc=<crc32>
-//   run <frames>    plays the first frames of the stimulus, records both inputs
-//   knobs <blocks>  records the raw volume and tone ADC readings once a block
+//   run <frames>    plays the first frames of the stimulus, records both inputs;
+//                   refuses, or stops, while +5V is low
+//   sense <blocks>  records +5V in volts and headphones in (1 or 0) once a block
 //   load <percent>  busy-waits each callback to that share of the budget
-// run and knobs reply with a DATA line, the raw float32 recording and an END line. Errors reply ERR
+// run and sense reply with a DATA line, the raw float32 recording and an END line. Errors reply ERR
 // <reason>. A 'B' byte reboots into the Daisy bootloader.
 #include "audio/audio_format.h"
+#include "board/rev2.h"
+#include "board/supply_gate.h"
 #include "daisy_seed.h"
+#include "hwtest/capture.h"
 #include "usbd_cdc.h"
 #include <array>
 #include <atomic>
@@ -23,15 +27,15 @@
 extern "C" USBD_HandleTypeDef hUsbDeviceFS;
 
 namespace {
-constexpr uint32_t kProtocolVersion = 1;
+constexpr uint32_t kProtocolVersion = 2;
 constexpr uint32_t kSampleRate = static_cast<uint32_t>(audio_format::kSampleRate);
 constexpr size_t kBlockSize = audio_format::kBlockSize;
 constexpr uint32_t kBlockBudgetUs = kBlockSize * 1000000 / kSampleRate;
-constexpr size_t kChannels = 2;
+static_assert(kBlockSize * 1000 == kSampleRate, "SupplyGate needs 1 ms blocks");
+constexpr size_t kChannels = Capture::kChannels;
 // 20 s of stereo float32 is 7.7 MB per buffer; the SDRAM holds 64 MB.
 constexpr size_t kMaxFrames = 20 * kSampleRate;
 constexpr uint32_t kMaxLoadPercent = 95;
-enum Knob : uint8_t { kVolumeKnob, kToneKnob, kKnobCount };
 
 constexpr size_t kLoadTableSize = 4096;
 constexpr std::array<float, kLoadTableSize> kLoadTable = [] {
@@ -49,13 +53,10 @@ daisy::DaisySeed seed;
 DSY_SDRAM_BSS static float stimulus[kMaxFrames * kChannels];
 DSY_SDRAM_BSS static float recording[kMaxFrames * kChannels];
 
-// Capture state shared with the audio callback. The main loop sets up the
-// plain fields while the state is Idle, then hands over with a release store.
-enum class CaptureState : uint32_t { Idle, Running, Done };
-static std::atomic<CaptureState> capture_state{CaptureState::Idle};
-static uint32_t capture_frames = 0;
-static uint32_t capture_position = 0;
-static bool capture_knobs = false;
+static Capture capture;
+static SupplyGate supply_gate;
+static daisy::GPIO headphone_pin;
+static daisy::GPIO speaker_pin;
 static std::atomic<uint32_t> load_percent{0};
 static volatile float load_sink = 0.0f;
 
@@ -78,6 +79,9 @@ static std::atomic<bool> upload_done{false};
 static std::atomic<bool> upload_rejected{false};
 static std::atomic<bool> bootloader_requested{false};
 static uint32_t stimulus_frames = 0;
+
+static float SenseVolts() { return seed.adc.GetFloat(0) * rev2::kAdcReferenceVolts; }
+static uint32_t SupplyMillivolts() { return static_cast<uint32_t>(SenseVolts() * rev2::kSupplyPerSense * 1000.0f); }
 
 static void RecordTiming(uint32_t elapsed_us) {
     // Only this callback writes it between captures.
@@ -107,30 +111,9 @@ static void RunSyntheticLoad(uint32_t start_tick) {
 void AudioCallback(daisy::AudioHandle::InputBuffer in, daisy::AudioHandle::OutputBuffer out, size_t frame_count) {
     const uint32_t start_tick = daisy::System::GetTick();
 
-    for (size_t i = 0; i < frame_count; ++i) {
-        out[0][i] = 0.0f;
-        out[1][i] = 0.0f;
-    }
-
-    if (capture_state.load(std::memory_order_acquire) == CaptureState::Running) {
-        if (capture_knobs) {
-            recording[capture_position * kChannels] = seed.adc.Get(kVolumeKnob);
-            recording[capture_position * kChannels + 1] = seed.adc.Get(kToneKnob);
-            capture_position += 1;
-        } else {
-            for (size_t i = 0; i < frame_count && capture_position + i < capture_frames; ++i) {
-                const size_t frame = (capture_position + i) * kChannels;
-                out[0][i] = stimulus[frame];
-                out[1][i] = stimulus[frame + 1];
-                recording[frame] = in[0][i];
-                recording[frame + 1] = in[1][i];
-            }
-            capture_position += frame_count;
-        }
-
-        if (capture_position >= capture_frames)
-            capture_state.store(CaptureState::Done, std::memory_order_release);
-    }
+    const float sense_volts = SenseVolts();
+    const BoardReading board{supply_gate.Update(sense_volts), sense_volts * rev2::kSupplyPerSense, !headphone_pin.Read()};
+    capture.Process(in, out, frame_count, board);
 
     RunSyntheticLoad(start_tick);
     RecordTiming((daisy::System::GetTick() - start_tick) / ticks_per_us);
@@ -144,7 +127,7 @@ static void BeginUpload(const char *argument) {
         upload_rejected.store(true, std::memory_order_relaxed);
         return;
     }
-    upload_discard = frames > kMaxFrames || capture_state.load(std::memory_order_relaxed) != CaptureState::Idle;
+    upload_discard = frames > kMaxFrames || capture.Current() != Capture::State::Idle;
     upload_frames = static_cast<uint32_t>(frames);
     upload_position = 0;
     upload_remaining = upload_frames * kChannels * sizeof(float);
@@ -272,30 +255,32 @@ static int32_t TestSdram() {
     return -1;
 }
 
-static void Capture(uint32_t frame_count, bool knobs) {
-    capture_frames = frame_count;
-    capture_position = 0;
-    capture_knobs = knobs;
-    callbacks.store(0, std::memory_order_relaxed);
-    max_callback_us.store(0, std::memory_order_relaxed);
-    overruns.store(0, std::memory_order_relaxed);
-    capture_state.store(CaptureState::Running, std::memory_order_release);
-
-    const uint32_t expected_ms = knobs ? frame_count : frame_count / (kSampleRate / 1000);
+static void SendCapture(const char *kind, uint32_t frame_count, uint32_t expected_ms) {
     const uint32_t start = daisy::System::GetNow();
-    while (capture_state.load(std::memory_order_acquire) != CaptureState::Done) {
+    while (capture.Current() == Capture::State::Running) {
         if (daisy::System::GetNow() - start > expected_ms + 2000) {
-            capture_state.store(CaptureState::Idle, std::memory_order_relaxed);
+            capture.Stop();
             Print("ERR capture timed out: is audio running?");
             return;
         }
     }
-    capture_state.store(CaptureState::Idle, std::memory_order_relaxed);
+    const bool supply_lost = capture.Current() == Capture::State::SupplyLost;
+    capture.Stop();
+    if (supply_lost) {
+        Print("ERR +5V is low (%lu mV), so the outputs are silent: power the board through J6", static_cast<unsigned long>(SupplyMillivolts()));
+        return;
+    }
 
     const size_t bytes = frame_count * kChannels * sizeof(float);
-    Print("DATA kind=%s frames=%lu channels=%u bytes=%lu crc=%08lx callbacks=%lu max_us=%lu overruns=%lu load=%lu", knobs ? "knobs" : "audio", static_cast<unsigned long>(frame_count), static_cast<unsigned>(kChannels), static_cast<unsigned long>(bytes), static_cast<unsigned long>(Crc32(recording, bytes)), static_cast<unsigned long>(callbacks.load()), static_cast<unsigned long>(max_callback_us.load()), static_cast<unsigned long>(overruns.load()), static_cast<unsigned long>(load_percent.load()));
+    Print("DATA kind=%s frames=%lu channels=%u bytes=%lu crc=%08lx callbacks=%lu max_us=%lu overruns=%lu load=%lu", kind, static_cast<unsigned long>(frame_count), static_cast<unsigned>(kChannels), static_cast<unsigned long>(bytes), static_cast<unsigned long>(Crc32(recording, bytes)), static_cast<unsigned long>(callbacks.load()), static_cast<unsigned long>(max_callback_us.load()), static_cast<unsigned long>(overruns.load()), static_cast<unsigned long>(load_percent.load()));
     Send(recording, bytes);
     Print("END");
+}
+
+static void ResetTiming() {
+    callbacks.store(0, std::memory_order_relaxed);
+    max_callback_us.store(0, std::memory_order_relaxed);
+    overruns.store(0, std::memory_order_relaxed);
 }
 
 static void HandleCommand(const char *line, int32_t sdram_failure) {
@@ -308,20 +293,26 @@ static void HandleCommand(const char *line, int32_t sdram_failure) {
     }
 
     if (strcmp(word, "id") == 0) {
-        Print("HWTEST proto=%lu board=%d sr=%lu block=%u maxframes=%lu sdram=%s sdram_fail_word=%ld sysclk_mhz=%lu", static_cast<unsigned long>(kProtocolVersion), static_cast<int>(seed.CheckBoardVersion()), static_cast<unsigned long>(kSampleRate), static_cast<unsigned>(kBlockSize), static_cast<unsigned long>(kMaxFrames), sdram_failure < 0 ? "ok" : "FAIL", static_cast<long>(sdram_failure), static_cast<unsigned long>(daisy::System::GetSysClkFreq() / 1000000));
+        Print("HWTEST proto=%lu board=%d sr=%lu block=%u maxframes=%lu sdram=%s sdram_fail_word=%ld sysclk_mhz=%lu supply_mv=%lu", static_cast<unsigned long>(kProtocolVersion), static_cast<int>(seed.CheckBoardVersion()), static_cast<unsigned long>(kSampleRate), static_cast<unsigned>(kBlockSize), static_cast<unsigned long>(kMaxFrames), sdram_failure < 0 ? "ok" : "FAIL", static_cast<long>(sdram_failure), static_cast<unsigned long>(daisy::System::GetSysClkFreq() / 1000000), static_cast<unsigned long>(SupplyMillivolts()));
     } else if (strcmp(word, "load") == 0 && fields == 2) {
         load_percent.store(argument > kMaxLoadPercent ? kMaxLoadPercent : argument, std::memory_order_relaxed);
         Print("OK load %lu", static_cast<unsigned long>(load_percent.load()));
     } else if (strcmp(word, "run") == 0 && fields == 2) {
         if (argument == 0 || argument > stimulus_frames)
             Print("ERR run %lu: only %lu frames uploaded", argument, static_cast<unsigned long>(stimulus_frames));
-        else
-            Capture(static_cast<uint32_t>(argument), false);
-    } else if (strcmp(word, "knobs") == 0 && fields == 2) {
+        else {
+            ResetTiming();
+            capture.StartAudio(stimulus, recording, argument);
+            SendCapture("audio", static_cast<uint32_t>(argument), argument / (kSampleRate / 1000));
+        }
+    } else if (strcmp(word, "sense") == 0 && fields == 2) {
         if (argument == 0 || argument > kMaxFrames)
-            Print("ERR knobs %lu: out of range", argument);
-        else
-            Capture(static_cast<uint32_t>(argument), true);
+            Print("ERR sense %lu: out of range", argument);
+        else {
+            ResetTiming();
+            capture.StartSense(recording, argument);
+            SendCapture("sense", static_cast<uint32_t>(argument), argument);
+        }
     } else {
         Print("ERR unknown command: %s", line);
     }
@@ -333,10 +324,15 @@ int main() {
     seed.SetAudioSampleRate(daisy::SaiHandle::Config::SampleRate::SAI_48KHZ);
     seed.SetAudioBlockSize(kBlockSize);
 
-    daisy::AdcChannelConfig knobs[kKnobCount];
-    knobs[kVolumeKnob].InitSingle(daisy::seed::A0);
-    knobs[kToneKnob].InitSingle(daisy::seed::A1);
-    seed.adc.Init(knobs, kKnobCount);
+    // Low mutes the speaker amp for as long as the test firmware runs.
+    speaker_pin.Init(rev2::kSpeakerEnable, daisy::GPIO::Mode::OUTPUT);
+    speaker_pin.Write(false);
+    headphone_pin.Init(rev2::kHeadphoneDetect, daisy::GPIO::Mode::INPUT, daisy::GPIO::Pull::PULLUP);
+
+    // As in audio_engine.cpp: slow sampling for the 50k source, and a new reading every block.
+    daisy::AdcChannelConfig supply;
+    supply.InitSingle(rev2::kSupplySense, daisy::AdcChannelConfig::SPEED_810CYCLES_5);
+    seed.adc.Init(&supply, 1, daisy::AdcHandle::OVS_4);
     seed.adc.Start();
 
     const int32_t sdram_failure = TestSdram();

@@ -43,7 +43,7 @@ def write_outputs(results, the_suite, out_dir):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--label", default=os.environ.get("LABEL", ""), help="name for this run, e.g. rev1-board2")
+    parser.add_argument("--label", default=os.environ.get("LABEL", ""), help="name for this run, e.g. rev2-board1")
     parser.add_argument("--notes", default=os.environ.get("NOTES", ""), help="free text saved with the results")
     parser.add_argument("--simulate", action="store_true", help="run against a simulated loopback, no board needed")
     parser.add_argument("--no-flash", action="store_true", help="the test firmware is already running; don't flash anything")
@@ -60,6 +60,7 @@ def main():
     if args.simulate:
         device = dev.SimulatedDevice()
     else:
+        print("Disconnect the speaker and take off any headphones: with the cable in, the main firmware feeds its output back into its input.", flush=True)
         if not args.no_flash:
             make("hwtest-upload")
         device = dev.SerialDevice(dev.find_port())
