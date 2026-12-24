@@ -3,8 +3,10 @@
 #include "daisy_seed.h"
 #include "link/link_uart.h"
 #include "models/a2_lite.h"
+#include "slp_params.h"
 #include "slp_receiver.h"
 #include "tuner.h"
+#include <algorithm>
 #include <atomic>
 #include <bit>
 #include <cstring>
@@ -45,6 +47,7 @@ static constexpr float kSeedAudioRate = 16e6f / 6.0f * 295.0f / 16.0f / 1024.0f;
 static uint32_t last_status_ms = 0;
 static uint32_t last_meters_ms = 0;
 static uint32_t last_tuner_ms = 0;
+static uint32_t last_battery_ms = 0;
 static uint32_t link_ok_ms = 0;
 static uint32_t link_bytes_mark = 0;
 
@@ -57,11 +60,7 @@ static void LinkSend(void *, const uint8_t *bytes, size_t len) {
 
 static uint32_t LinkNow(void *) { return daisy::System::GetNow(); }
 
-// A squared curve is close to an audio taper and needs no libm.
-static void OnMaster(void *, uint8_t volume, bool muted) {
-    const float v = volume / 100.0f;
-    handlers.set_master_gain(muted ? 0.0f : v * v);
-}
+static void OnMaster(void *, uint8_t volume, bool muted) { handlers.set_master_gain(muted ? 0.0f : VolumeGain(volume)); }
 
 static void OnSelectModel(void *, const slp_select_model_t *m, const uint8_t *weights) {
     // The touchscreen uploads a profile the Seed doesn't hold, then selects it again.
@@ -110,7 +109,12 @@ static_assert(fx::Rig::kChainMax >= SLP_FX_COUNT - 1, "The rig can't hold the lo
 // amp's default (NamAudio::LoadAmpModel).
 static void OnFx(void *, uint8_t fx, bool on, uint8_t model) { handlers.rig->SetFx(fx, on, model); }
 
-static void OnParam(void *, uint16_t id, int16_t value) { handlers.rig->SetParam(id, value); }
+static void OnParam(void *, uint16_t id, int16_t value) {
+    if (id == SLP_P_AUX_VOLUME)
+        handlers.set_aux_gain(VolumeGain(std::clamp<int>(value, 0, 100)));
+    else
+        handlers.rig->SetParam(id, value);
+}
 
 static void OnChain(void *, const uint8_t *fx, uint8_t len) { handlers.rig->SetChain(fx, len); }
 
@@ -242,6 +246,11 @@ void SendTelemetry(const Status &status) {
         const float clarity = r.clarity * 100.0f + 0.5f;
         t.clarity = static_cast<uint8_t>(clarity < 0 ? 0 : clarity > 100 ? 100 : clarity);
         slp_rx_send_tuner(&link_rx, &t);
+    }
+    if (now_ms - last_battery_ms >= SLP_BATTERY_PERIOD_MS) {
+        last_battery_ms = now_ms;
+        const slp_battery_t battery{static_cast<uint16_t>(status.battery_volts * 1000.0f + 0.5f)};
+        slp_rx_send_battery(&link_rx, &battery);
     }
     if (now_ms - last_meters_ms >= 33) {
         last_meters_ms = now_ms;

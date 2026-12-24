@@ -15,6 +15,7 @@ int main(void) {
         { "nam (A2 loader, golden)", test_nam },
         { "receiver (Seed side)", test_receiver },
         { "tuner page arithmetic", test_tuner_note },
+        { "battery level", test_battery_level },
     };
     for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
         const int before = g_failures;

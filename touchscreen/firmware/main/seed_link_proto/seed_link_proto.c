@@ -429,6 +429,18 @@ bool slp_tuner_unpack(const uint8_t *p, size_t len, slp_tuner_t *m) {
     return true;
 }
 
+size_t slp_battery_pack(const slp_battery_t *m, uint8_t *buf, size_t cap) {
+    if (cap < 2) return 0;
+    put_u16(buf, m->millivolts);
+    return 2;
+}
+
+bool slp_battery_unpack(const uint8_t *p, size_t len, slp_battery_t *m) {
+    if (len != 2) return false;
+    m->millivolts = get_u16(p);
+    return true;
+}
+
 #define MODEL_BEGIN_LEN (11 + SLP_MODEL_NAME_LEN)
 
 size_t slp_model_begin_pack(const slp_model_begin_t *m, uint8_t *buf, size_t cap) {

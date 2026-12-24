@@ -1,4 +1,6 @@
 #include "allocation_guard.h"
+#include "audio/aux_input.h"
+#include "board/battery_sense.h"
 #include "board/debounce.h"
 #include "board/output_stage.h"
 #include "board/supply_gate.h"
@@ -144,13 +146,62 @@ static void TestOutputStage() {
     assert(out.headphones == 1.0f);
 }
 
+static void TestBatterySense() {
+    BatterySense battery;
+    const auto feed = [&battery](float volts, uint32_t readings) {
+        for (uint32_t i = 0; i < readings; ++i)
+            battery.Update(volts);
+        return battery.SenseVolts();
+    };
+    assert(battery.SenseVolts() == 0.0f);
+
+    assert(feed(0.6f, BatterySense::kSettleReadings - 1) == 0.0f);
+    assert(feed(1.1f, 1) == 1.1f);
+
+    assert(feed(0.9f, 20) > 1.09f);
+    assert(std::fabs(feed(0.9f, 10000) - 0.9f) < 0.001f);
+
+    assert(feed(0.0f, 1) == 0.0f);
+    assert(feed(1.0f, BatterySense::kSettleReadings) == 1.0f);
+    assert(feed(std::numeric_limits<float>::quiet_NaN(), 1) == 0.0f);
+    assert(feed(1.0f, BatterySense::kSettleReadings) == 1.0f);
+}
+
+static void TestAuxInput() {
+    assert(std::fabs(20.0f * std::log10(AuxInput::kMakeupGain) - 22.0f) < 1e-4f);
+
+    constexpr std::size_t kFrames = 48;
+    AuxInput input(1.0f);
+    float aux[kFrames];
+    float mix[kFrames];
+    std::fill(std::begin(aux), std::end(aux), 0.01f);
+
+    std::fill(std::begin(mix), std::end(mix), 0.5f);
+    input.MixInto(mix, aux, kFrames, 1.0f);
+    assert(std::all_of(std::begin(mix), std::end(mix), [](float v) { return std::fabs(v - (0.5f + 0.01f * AuxInput::kMakeupGain)) < 1e-6f; }));
+
+    std::fill(std::begin(mix), std::end(mix), 0.0f);
+    input.MixInto(mix, aux, kFrames, 0.0f);
+    float previous = 0.01f * AuxInput::kMakeupGain;
+    for (const float v : mix) {
+        assert(v < previous && previous - v < 0.003f);
+        previous = v;
+    }
+
+    std::fill(std::begin(mix), std::end(mix), 0.5f);
+    input.MixInto(mix, aux, kFrames, 0.0f);
+    assert(std::all_of(std::begin(mix), std::end(mix), [](float v) { return v == 0.5f; }));
+}
+
 int main() {
     const std::size_t allocations = allocation_count;
     TestSupplyGate();
     TestDebounce();
     TestOutputFade();
     TestOutputStage();
+    TestBatterySense();
+    TestAuxInput();
     assert(allocation_count == allocations);
 
-    std::cout << "Board: supply gate, debounce, output fade and output stage passed\n";
+    std::cout << "Board: supply gate, debounce, output fade, output stage, battery and AUX passed\n";
 }

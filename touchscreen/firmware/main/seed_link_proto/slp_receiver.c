@@ -221,6 +221,11 @@ void slp_rx_send_tuner(slp_receiver_t *r, const slp_tuner_t *m) {
     send(r, SLP_TUNER, p, slp_tuner_pack(m, p, sizeof(p)));
 }
 
+void slp_rx_send_battery(slp_receiver_t *r, const slp_battery_t *m) {
+    uint8_t p[2];
+    send(r, SLP_BATTERY, p, slp_battery_pack(m, p, sizeof(p)));
+}
+
 void slp_rx_send_log(slp_receiver_t *r, const char *text) {
     size_t n = strlen(text);
     if (n > SLP_MAX_PAYLOAD) n = SLP_MAX_PAYLOAD;

@@ -7,7 +7,7 @@ script talks to the real touchscreen firmware with no extra hardware.
 
 What it does (firmware/main/seed_link_proto/seed_link_proto.h):
   * HELLO as role MOCK_SEED (3) with the Seed's real built-in amp names, HEARTBEAT at 1 Hz,
-    PONG, STATUS at 2 Hz and METERS at 30 Hz. STATUS and METERS values are SIMULATED; the role
+    PONG, STATUS at 2 Hz, METERS at 30 Hz and BATTERY at 1 Hz. Their values are SIMULATED; the role
     tells the ESP32 so it labels them MOCK.
   * Applies SET_PARAMS / SET_FX_STATE / SET_CHAIN / SET_MASTER / SELECT_MODEL and snapshots,
     and shows the resulting state in a live table.
@@ -65,7 +65,7 @@ class MockSeed:
         self.peer_heard = False
         self.last_rx = 0.0
         self.tx_frames = 0
-        self.next = dict(hello=0.0, heartbeat=0.0, status=0.0, meters=0.0, tuner=0.0)
+        self.next = dict(hello=0.0, heartbeat=0.0, status=0.0, meters=0.0, tuner=0.0, battery=0.0)
         self.tuner_on, self.tuner_mute, self.tuner_heard, self.tuner_t0 = False, False, 0.0, 0.0
         self.params, self.fx, self.chain = {}, {}, []
         self.master, self.muted = None, None
@@ -246,6 +246,10 @@ class MockSeed:
         if now >= self.next["meters"]:
             self.send(slp.METERS, self.meters_payload(now))
             self.next["meters"] = now + 1 / 30
+        if now >= self.next["battery"]:
+            # SIMULATED: a pack draining from full to empty in 10 minutes, over and over.
+            self.send(slp.BATTERY, slp.pack_battery(int(12600 - 3600 * ((now - self.boot_t) / 600 % 1))))
+            self.next["battery"] = now + 1.0
         if self.tuner_on and now - self.tuner_heard > 2.5:
             self.tuner_on = self.tuner_mute = False
             self.log("tuner_timeout")

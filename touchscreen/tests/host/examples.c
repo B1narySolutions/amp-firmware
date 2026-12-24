@@ -92,6 +92,10 @@ int main(void) {
     n = slp_tuner_pack(&tn, p, sizeof(p));
     show("TUNER (seq 43): 82.407 Hz (low E), -23.5 dBFS, clarity 97", SLP_TUNER, 43, 0, p, n);
 
+    slp_battery_t bt = { 11420 };
+    n = slp_battery_pack(&bt, p, sizeof(p));
+    show("BATTERY (seq 44): 11.42 V", SLP_BATTERY, 44, 0, p, n);
+
     slp_model_begin_t mb = { 1, 1871, 7484, 0x9C3A5E21, "My TONE3000 Amp" };
     n = slp_model_begin_pack(&mb, p, sizeof(p));
     show("MODEL_BEGIN (seq 50, ack requested): transfer 1, 1871 weights, 7484 bytes, CRC32 0x9C3A5E21",

@@ -8,7 +8,7 @@
 #include <string.h>
 
 #define ESP_ROWS  15
-#define SEED_ROWS 12
+#define SEED_ROWS 13
 
 static lv_obj_t *s_root;
 static lv_obj_t *s_bars;
@@ -28,7 +28,7 @@ static const char *k_esp_keys[ESP_ROWS] = {
 static const char *k_seed_keys[SEED_ROWS] = {
     "Link", "Packets TX / RX", "Link errors", "Round-trip latency", "DSP firmware",
     "Sample rate / block", "DSP CPU load", "NAM model", "Input peak", "Output peak",
-    "Clips since boot", "Bus",
+    "Clips since boot", "Amp battery", "Bus",
 };
 
 static lv_obj_t *make_panel(lv_obj_t *parent, const char *title, const char *sub,
@@ -147,7 +147,7 @@ static void refresh(lv_timer_t *t) {
     else lv_obj_add_state(s_ping_btn, LV_STATE_DISABLED);
 
     set_val(s_seed_vals[0], "%s", s.connected ? (s.peer_mock ? "Connected (MOCK)" : "Connected") : "Not connected");
-    set_val(s_seed_vals[11], "%s", seed_link_transport());
+    set_val(s_seed_vals[12], "%s", seed_link_transport());
     // This ESP32's own measurements, real with or without a Seed.
     set_val(s_seed_vals[1], "%lu / %lu", (unsigned long)s.packets_tx, (unsigned long)s.packets_rx);
     set_val(s_seed_vals[2], "%lu (UART overruns %lu)", (unsigned long)s.link_errors, (unsigned long)s.uart_overruns);
@@ -176,6 +176,9 @@ static void refresh(lv_timer_t *t) {
         set_dash(s_seed_vals[9]);
         set_dash(s_seed_vals[10]);
     }
+    if (!s.battery_valid) set_dash(s_seed_vals[11]);
+    else if (!s.battery_mv) set_val(s_seed_vals[11], "none connected%s", s.peer_mock ? " MOCK" : "");
+    else set_val(s_seed_vals[11], "%.2f V%s", s.battery_mv / 1000.0, s.peer_mock ? " MOCK" : "");
 }
 
 static void touch_pad_cb(lv_event_t *e) {

@@ -100,6 +100,12 @@ payload E7 41 01 00 D2 F6 61
 wire    00 04 01 22 2B 02 07 04 E7 41 01 06 D2 F6 61 D2 8E 00
 ```
 
+### BATTERY (seq 44): 11.42 V
+```
+payload 9C 2C
+wire    00 04 01 23 2C 02 02 05 9C 2C 72 AB 00
+```
+
 ### MODEL_BEGIN (seq 50, ack requested): transfer 1, 1871 weights, 7484 bytes, CRC32 0x9C3A5E21
 ```
 payload 01 4F 07 3C 1D 00 00 21 5E 3A 9C 4D 79 20 54 4F 4E 45 33 30 30 30 20 41 6D 70 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00

@@ -2,17 +2,27 @@
 
 #include "effects.h"
 #include "models/amp_models.h"
+#include "seed_link_proto.h"
 #include <cstddef>
 #include <cstdint>
 
 // Call everything from the main loop, except FeedTuner,
 // TunerMuted and RecordPeaks, which are the audio callback's.
 namespace touchscreen_link {
+// A squared curve is close to an audio taper and needs no libm.
+constexpr float VolumeGain(int percent) {
+    const float v = static_cast<float>(percent) / 100.0f;
+    return v * v;
+}
+constexpr float kDefaultAuxGain = VolumeGain(SLP_DEFAULT_AUX_VOLUME);
+
 struct Handlers {
     // Gets 0 for bypass, or an AmpId's value.
     void (*select_amp)(uint32_t command);
     // Gets a linear gain in [0, 1]; 0 while muted.
     void (*set_master_gain)(float gain);
+    // Gets a linear gain in [0, 1].
+    void (*set_aux_gain)(float gain);
     fx::Rig *rig;
 };
 
@@ -31,6 +41,8 @@ struct Status {
     // An uploaded profile is loaded, rather than amp.
     bool uploaded = false;
     uint32_t uploaded_hash = 0;
+    // 0 without a battery.
+    float battery_volts = 0.0f;
 };
 
 void Init(const Handlers &handlers);

@@ -10,6 +10,8 @@ struct BoardState {
     bool supply_good = false;
     bool headphones_in = true;
     float supply_volts = 0.0f;
+    // Smoothed; 0 without a battery.
+    float battery_volts = 0.0f;
 };
 
 // Needs seed.Init() first, which sets up the SDRAM. Leaves the speaker muted.
@@ -35,6 +37,8 @@ bool CabinetEnabled();
 // A linear gain in [0, 1].
 void SetMasterGain(float gain);
 float MasterGain();
+// A linear gain in [0, 1].
+void SetAuxGain(float gain);
 
 fx::Rig &Effects();
 

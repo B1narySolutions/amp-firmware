@@ -133,8 +133,10 @@ void ReportIfDue(daisy::DaisySeed &seed, const StatusSnapshot &snapshot) {
     last_report_ms = now_ms;
     led_on = !led_on;
     seed.SetLed(led_on);
-    if (report_count++ % 20 == 0)
+    if (report_count++ % 20 == 0) {
         usb_console::PrintHeader();
+        daisy::DaisySeed::PrintLine("--- battery: %lu mV", static_cast<unsigned long>(snapshot.battery_volts * 1000.0f + 0.5f));
+    }
 
     const uint32_t callbacks = audio_callbacks.exchange(0);
     const uint32_t max_us = max_callback_us.exchange(0);

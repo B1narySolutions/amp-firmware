@@ -17,6 +17,11 @@ constexpr float kSupplyPerSense = 2.0f;
 // Pin 23: HP_DETECT. Needs the pin's pull-up; low means headphones are in.
 constexpr daisy::Pin kHeadphoneDetect = daisy::seed::D16;
 
+// Pin 25: BATT_SENSE. The power board's R2/R3 and then R13/R22 leave VBAT / 11 (a 5k source with
+// C17's 100 nF).
+constexpr daisy::Pin kBatterySense = daisy::seed::A3;
+constexpr float kBatteryPerSense = 11.0f;
+
 // Pin 28: SPK_EN. High unmutes the speaker amp; R17 holds it low through reset.
 constexpr daisy::Pin kSpeakerEnable = daisy::seed::D21;
 

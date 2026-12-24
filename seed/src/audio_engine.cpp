@@ -1,5 +1,7 @@
 #include "audio_engine.h"
+#include "audio/aux_input.h"
 #include "audio/nam_audio.h"
+#include "board/battery_sense.h"
 #include "board/debounce.h"
 #include "board/output_stage.h"
 #include "board/rev2.h"
@@ -24,6 +26,9 @@ static_assert(static_cast<double>(fx::kSampleRate) == NamAudio::kSampleRate, "Th
 static bool bypass = false;
 
 static std::atomic<float> master_target{1.0f};
+static_assert(touchscreen_link::kDefaultAuxGain * AuxInput::kMakeupGain < 7.943282f, "Over 18 dB, a 2 Vrms AUX source clips at the default volume");
+static std::atomic<float> aux_target{touchscreen_link::kDefaultAuxGain};
+static AuxInput aux_input(touchscreen_link::kDefaultAuxGain);
 static_assert(std::atomic<float>::is_always_lock_free, "Audio atomics must be lock-free");
 
 // A2Lite keeps pointers into these weights, so change only while paused.
@@ -40,20 +45,20 @@ static fx::Rig rig;
 static daisy::GPIO headphone_pin;
 static daisy::GPIO speaker_pin;
 static SupplyGate supply_gate;
+static BatterySense battery_sense;
 // Assumed in until HP_DETECT reads high for 20 ms, preventing a speaker blip at power-up.
 static Debounce headphone_detect(20, true);
 static_assert(NamAudio::kBlockSize * 1000 == NamAudio::kSampleRate, "Blocks must last 1 ms");
 static OutputStage output_stage;
 static std::atomic<bool> supply_good{false};
 static std::atomic<bool> headphones_in{true};
+static std::atomic<float> battery_volts{0.0f};
 static std::atomic<bool> watchdog_running{false};
 static std::atomic<bool> pause_requested{false};
 static std::atomic<bool> processing_paused{false};
 static_assert(std::atomic<bool>::is_always_lock_free, "Audio atomics must be lock-free");
 
-// AUX arrives about 22 dB down. With 18 dB back, the loudest source planned
-// for (2 Vrms) just reaches full scale. 10^(18/20).
-static constexpr float kAuxGain = 7.943282f;
+enum AdcChannel : uint8_t { kSupplyChannel, kBatteryChannel, kAdcChannelCount };
 static uint32_t ticks_per_us = 1;
 
 static void ApplyMasterAndMeasure(const float *in, float *out, size_t frame_count) {
@@ -80,8 +85,7 @@ static void ProcessChain(const float *guitar, const float *aux, float *mix, floa
     rig.ProcessPre(pre, n);
     audio.Process(pre, mix, scratch, n, bypass);
     rig.ProcessPost(mix, n);
-    for (size_t i = 0; i < n; ++i)
-        mix[i] += aux[i] * kAuxGain;
+    aux_input.MixInto(mix, aux, n, aux_target.load(std::memory_order_relaxed));
 }
 
 static void AudioCallback(daisy::AudioHandle::InputBuffer input_channels, daisy::AudioHandle::OutputBuffer output_channels, size_t frame_count) {
@@ -95,10 +99,12 @@ static void AudioCallback(daisy::AudioHandle::InputBuffer input_channels, daisy:
     if (watchdog_running.load(std::memory_order_acquire))
         watchdog::Feed();
 
-    const bool powered = supply_gate.Update(seed->adc.GetFloat(0) * rev2::kAdcReferenceVolts);
+    const bool powered = supply_gate.Update(seed->adc.GetFloat(kSupplyChannel) * rev2::kAdcReferenceVolts);
     const bool headphones = headphone_detect.Update(!headphone_pin.Read());
     supply_good.store(powered, std::memory_order_relaxed);
     headphones_in.store(headphones, std::memory_order_relaxed);
+    battery_sense.Update(seed->adc.GetFloat(kBatteryChannel) * rev2::kAdcReferenceVolts);
+    battery_volts.store(battery_sense.SenseVolts() * rev2::kBatteryPerSense, std::memory_order_relaxed);
 
     const bool pause = pause_requested.load(std::memory_order_acquire);
     const bool paused = pause && output_stage.Silent();
@@ -131,12 +137,13 @@ void Init(daisy::DaisySeed &daisy_seed) {
     seed->SetAudioSampleRate(daisy::SaiHandle::Config::SampleRate::SAI_48KHZ);
     seed->SetAudioBlockSize(NamAudio::kBlockSize);
 
-    // Read 5V_SENSE continuously in the background: the slowest sampling, for
-    // its 50k source, and little enough oversampling that the reading is new
-    // every audio block (libDaisy's default would take 2 ms or more).
-    daisy::AdcChannelConfig supply;
-    supply.InitSingle(rev2::kSupplySense, daisy::AdcChannelConfig::SPEED_810CYCLES_5);
-    seed->adc.Init(&supply, 1, daisy::AdcHandle::OVS_4);
+    // Read both continuously in the background: the slowest sampling for 5V_SENSE's 50k source, and
+    // little enough oversampling that the reading is new every audio block (libDaisy's default would
+    // take 2 ms or more). BATT_SENSE's capacitor allows a fast sample, which keeps it that way.
+    daisy::AdcChannelConfig inputs[kAdcChannelCount];
+    inputs[kSupplyChannel].InitSingle(rev2::kSupplySense, daisy::AdcChannelConfig::SPEED_810CYCLES_5);
+    inputs[kBatteryChannel].InitSingle(rev2::kBatterySense, daisy::AdcChannelConfig::SPEED_64CYCLES_5);
+    seed->adc.Init(inputs, kAdcChannelCount, daisy::AdcHandle::OVS_4);
     seed->adc.Start();
 
     rig.Init(delay_mem, reverb_mem, chorus_mem);
@@ -201,6 +208,7 @@ bool CabinetEnabled() { return audio.CabinetEnabled(); }
 
 void SetMasterGain(float gain) { master_target.store(gain, std::memory_order_relaxed); }
 float MasterGain() { return master_target.load(std::memory_order_relaxed); }
+void SetAuxGain(float gain) { aux_target.store(gain, std::memory_order_relaxed); }
 
 fx::Rig &Effects() { return rig; }
 
@@ -208,7 +216,8 @@ BoardState ReadBoard() {
     BoardState board;
     board.supply_good = supply_good.load(std::memory_order_relaxed);
     board.headphones_in = headphones_in.load(std::memory_order_relaxed);
-    board.supply_volts = seed->adc.GetFloat(0) * rev2::kAdcReferenceVolts * rev2::kSupplyPerSense;
+    board.supply_volts = seed->adc.GetFloat(kSupplyChannel) * rev2::kAdcReferenceVolts * rev2::kSupplyPerSense;
+    board.battery_volts = battery_volts.load(std::memory_order_relaxed);
     return board;
 }
 }

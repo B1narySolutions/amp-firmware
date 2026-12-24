@@ -24,6 +24,7 @@ enum {
     RIG_DIRTY_MASTER   = 1u << 3,
     RIG_DIRTY_MUTE_NOW = 1u << 4,  // send at once, never wait for coalescing
     RIG_DIRTY_SNAPSHOT = 1u << 5,
+    RIG_DIRTY_AUX      = 1u << 6,
 };
 
 typedef struct {
@@ -33,6 +34,7 @@ typedef struct {
     uint8_t model[UI_EFFECT_COUNT];    // index into g_effects[fx].models
     int32_t master_volume;             // 0..100, kept while muted so un-muting restores it
     bool muted;
+    int32_t aux_volume;                // 0..100; the player's setting, not part of a preset
     // Non-zero: the CRC32 of an SD amp profile's packed weights, which replaces model[FX_AMP]. A
     // hash, not a list index, so it survives SD rescans and reboots.
     uint32_t amp_sd_hash;
@@ -56,6 +58,7 @@ bool rig_set_chain(const uint8_t *chain, uint8_t len, rig_src_t src);
 bool rig_set_amp_sd(uint32_t hash, rig_src_t src);
 bool rig_set_master_volume(int32_t volume, rig_src_t src);
 bool rig_set_muted(bool muted, rig_src_t src);
+bool rig_set_aux_volume(int32_t volume, rig_src_t src);
 // Asks for exactly one snapshot.
 void rig_replace(const rig_full_t *full, rig_src_t src);
 

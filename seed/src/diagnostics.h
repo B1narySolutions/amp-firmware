@@ -19,6 +19,7 @@ struct StatusSnapshot {
     bool supply_good = false;
     bool headphones_in = true;
     float supply_volts = 0.0f;
+    float battery_volts = 0.0f;
 };
 
 struct TimingSummary {

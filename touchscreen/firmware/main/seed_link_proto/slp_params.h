@@ -8,6 +8,7 @@
 
 #define SLP_P_MASTER_VOLUME        0x0001  /* Master output volume. Sent as SET_MASTER; listed here for completeness. */
 #define SLP_P_MASTER_MUTE          0x0002  /* Hard mute of the output (1 = muted). Sent as SET_MASTER. */
+#define SLP_P_AUX_VOLUME           0x0003  /* Level of the AUX input in the mix (100 = the board's loss made up in full). */
 #define SLP_P_GATE_THRESH          0x0100  /* Noise gate threshold: below this level the gate closes. */
 #define SLP_P_GATE_ATTACK          0x0101  /* Noise gate attack: how fast it opens. */
 #define SLP_P_GATE_RELEASE         0x0102  /* Noise gate release: how fast it closes. */

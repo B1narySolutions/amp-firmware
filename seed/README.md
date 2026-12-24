@@ -86,7 +86,7 @@ to switch models or bypass; no Enter is needed:
 | `G` `K` `O` `M` `H` `D` `R` `S` | Toggle an effect at the touchscreen's default settings, for bench tests without it: gate, compressor, drive (Tube Screamer), drive (Big Muff), chorus, delay, hall reverb, spring reverb |
 
 Audio runs at 48 kHz. Input 1 (the guitar) goes through the amp and effects,
-input 2 (AUX) is mixed in after them with a fixed 18 dB of gain, and both
+input 2 (AUX) is mixed in after them with up to 22 dB of gain, and both
 outputs carry the mix: output 1 is the headphones and output 2 the speaker
 send. Switching models or toggling bypass or the cabinet fades out, makes the
 change and fades back in.
@@ -107,8 +107,10 @@ the tag `audio-board-rev1`. On rev 2 it also:
   audio callback, so a hang silences both outputs.
 
 Volume comes from the touchscreen. Without one it starts at full, and the `+`
-and `-` keys turn it. AUX level and battery voltage aren't on the touchscreen
-yet.
+and `-` keys turn it. The touchscreen's AUX button sets the AUX volume. Without
+one it stays at 79 % (18 dB of gain), where a 2 Vrms source just reaches full
+scale. The Seed measures the battery through `BATT_SENSE` and the touchscreen
+shows the voltage, with a warning below 10.5 V.
 
 The Twin, AC30 and JCM800 models capture the amps alone, which sounds harsh
 without a speaker. A fixed cabinet EQ after the model stands in for one: it
@@ -138,6 +140,7 @@ The firmware prints one status line per second:
 --- amps: 0=bypass 1=Twin65 2=AC30 3=JCM800 4=Princeton 5=Randall | C=cabinet EQ | + and - = volume
 --- effects: G=gate K=compressor O=Tube Screamer M=Big Muff H=chorus D=delay R=hall reverb S=spring reverb
 --- update: B=Daisy bootloader U=STM32 DFU
+--- battery: 11420 mV
 [active Fender Twin65      ]  cab on   avg  55% ( 552 us)  peak  56% ( 562 us)  headroom   438 us  blocks 1000  overruns 0
 >>> bypass
 [bypass -                 ]  cab -    avg   0% (   3 us)  peak   0% (   3 us)  headroom   997 us  blocks 1000  overruns 0
@@ -153,7 +156,8 @@ The firmware prints one status line per second:
 | `blocks` | Callbacks in the last second (1000 at 48 samples per block and 48 kHz). |
 | `overruns` | Callbacks that exceeded the budget in the last second. A `>>> OVERRUN` line follows when there were any. |
 
-The header repeats every 20 lines, and `>>>` lines record model switches,
+The header repeats every 20 lines with the battery's voltage (0 without a
+battery), and `>>>` lines record model switches,
 bypass, and cabinet toggles. Two more give the board's state at startup and
 when it changes:
 

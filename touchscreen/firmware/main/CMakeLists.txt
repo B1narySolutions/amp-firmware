@@ -24,6 +24,8 @@ idf_component_register(
         "ui/ui_test_mode.c"
         "ui/ui_tuner.c"
         "ui/tuner_note.c"
+        "ui/ui_battery.c"
+        "ui/battery_level.c"
     INCLUDE_DIRS
         "."
         "ui"

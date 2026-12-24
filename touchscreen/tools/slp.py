@@ -12,13 +12,13 @@ FLAG_ACK_REQ = 0x01
 HELLO, HEARTBEAT, PING, PONG, ACK, LOG = 0x01, 0x02, 0x03, 0x04, 0x05, 0x06
 SET_PARAMS, SET_FX_STATE, SET_CHAIN, SET_MASTER, SELECT_MODEL = 0x10, 0x11, 0x12, 0x13, 0x14
 SNAPSHOT_BEGIN, SNAPSHOT_END, SET_TUNER = 0x15, 0x16, 0x17
-STATUS, METERS, TUNER = 0x20, 0x21, 0x22
+STATUS, METERS, TUNER, BATTERY = 0x20, 0x21, 0x22, 0x23
 MODEL_BEGIN, MODEL_CHUNK, MODEL_COMMIT, MODEL_RESULT, MODEL_ABORT = 0x30, 0x31, 0x32, 0x33, 0x34
 
 TYPE_NAMES = {v: k for k, v in dict(
     HELLO=HELLO, HEARTBEAT=HEARTBEAT, PING=PING, PONG=PONG, ACK=ACK, LOG=LOG, SET_PARAMS=SET_PARAMS,
     SET_FX_STATE=SET_FX_STATE, SET_CHAIN=SET_CHAIN, SET_MASTER=SET_MASTER, SELECT_MODEL=SELECT_MODEL,
-    SNAPSHOT_BEGIN=SNAPSHOT_BEGIN, SNAPSHOT_END=SNAPSHOT_END, SET_TUNER=SET_TUNER, STATUS=STATUS, METERS=METERS, TUNER=TUNER,
+    SNAPSHOT_BEGIN=SNAPSHOT_BEGIN, SNAPSHOT_END=SNAPSHOT_END, SET_TUNER=SET_TUNER, STATUS=STATUS, METERS=METERS, TUNER=TUNER, BATTERY=BATTERY,
     MODEL_BEGIN=MODEL_BEGIN, MODEL_CHUNK=MODEL_CHUNK, MODEL_COMMIT=MODEL_COMMIT,
     MODEL_RESULT=MODEL_RESULT, MODEL_ABORT=MODEL_ABORT).items()}
 
@@ -320,6 +320,16 @@ def unpack_tuner(p):
     return dict(freq_mhz=f, level_cdb=l, clarity=c)
 
 
+def pack_battery(millivolts):
+    return struct.pack("<H", millivolts)
+
+
+def unpack_battery(p):
+    if len(p) != 2:
+        raise ValueError("bad BATTERY")
+    return dict(millivolts=struct.unpack("<H", p)[0])
+
+
 def pack_model_begin(transfer_id, weight_count, crc, name):
     return struct.pack("<BHII", transfer_id, weight_count, weight_count * 4, crc) + _text(name, MODEL_NAME_LEN)
 
@@ -360,7 +370,7 @@ UNPACKERS = {
     SET_PARAMS: unpack_set_params, SET_FX_STATE: unpack_set_fx_state, SET_CHAIN: unpack_set_chain,
     SET_MASTER: unpack_set_master, SELECT_MODEL: unpack_select_model, SNAPSHOT_BEGIN: unpack_snapshot,
     SNAPSHOT_END: unpack_snapshot, STATUS: unpack_status, METERS: unpack_meters, MODEL_BEGIN: unpack_model_begin,
-    SET_TUNER: unpack_set_tuner, TUNER: unpack_tuner,
+    SET_TUNER: unpack_set_tuner, TUNER: unpack_tuner, BATTERY: unpack_battery,
     MODEL_CHUNK: unpack_model_chunk, MODEL_COMMIT: unpack_model_end, MODEL_RESULT: unpack_model_end,
     MODEL_ABORT: unpack_model_end, LOG: lambda p: p.decode("utf-8", errors="replace"),
 }

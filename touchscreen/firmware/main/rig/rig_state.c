@@ -6,6 +6,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "amp_models.h"
+#include "seed_link_proto.h"
 
 static const char *TAG = "rig";
 
@@ -15,6 +16,7 @@ static rig_t s_rig = {
     .chain_len = 7,
     .on = { [FX_AMP] = true, [FX_CAB] = true },
     .master_volume = 63,
+    .aux_volume = SLP_DEFAULT_AUX_VOLUME,
 };
 
 // Guards s_rig, g_knob_values writes and the dirty state.
@@ -178,6 +180,19 @@ bool rig_set_muted(bool muted, rig_src_t src) {
     return diff;
 }
 
+bool rig_set_aux_volume(int32_t volume, rig_src_t src) {
+    volume = clamp_pct(volume);
+    taskENTER_CRITICAL(&s_mux);
+    const bool diff = s_rig.aux_volume != volume;
+    if (diff) {
+        s_rig.aux_volume = volume;
+        s_dirty |= RIG_DIRTY_AUX;
+    }
+    taskEXIT_CRITICAL(&s_mux);
+    if (diff) changed(RIG_DIRTY_AUX, src);
+    return diff;
+}
+
 void rig_replace(const rig_full_t *full, rig_src_t src) {
     taskENTER_CRITICAL(&s_mux);
     s_rig = full->r;
@@ -257,6 +272,7 @@ static void log_burst(void *arg) {
         }
     }
     if (a->master_volume != b->master_volume) add(&l, " master %ld->%ld;", (long)a->master_volume, (long)b->master_volume);
+    if (a->aux_volume != b->aux_volume) add(&l, " aux %ld->%ld;", (long)a->aux_volume, (long)b->aux_volume);
     if (a->muted != b->muted) add(&l, " %s;", b->muted ? "MUTED" : "unmuted");
     if (l.n == head) add(&l, " no net change");
 

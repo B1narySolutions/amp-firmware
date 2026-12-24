@@ -58,6 +58,10 @@ extern "C" {
 #define SLP_TUNER_REPEAT_MS      1000
 #define SLP_TUNER_TIMEOUT_MS     2500
 
+#define SLP_BATTERY_PERIOD_MS    1000
+// 18 dB of the Seed's 22 dB AUX make-up gain, where a 2 Vrms source just reaches full scale.
+#define SLP_DEFAULT_AUX_VOLUME   79
+
 #define SLP_VERSION        1
 #define SLP_HEADER_LEN     6
 #define SLP_CRC_LEN        2
@@ -89,6 +93,7 @@ enum {
     SLP_STATUS         = 0x20,
     SLP_METERS         = 0x21,
     SLP_TUNER          = 0x22,  // only while the tuner is on
+    SLP_BATTERY        = 0x23,
     // ESP32 -> Seed model upload, and the Seed's answer
     SLP_MODEL_BEGIN    = 0x30,
     SLP_MODEL_CHUNK    = 0x31,
@@ -315,6 +320,12 @@ typedef struct {
 } slp_tuner_t;
 size_t slp_tuner_pack(const slp_tuner_t *m, uint8_t *buf, size_t cap);
 bool slp_tuner_unpack(const uint8_t *p, size_t len, slp_tuner_t *m);
+
+typedef struct {
+    uint16_t millivolts;           // the amp's battery, smoothed; 0 = none connected
+} slp_battery_t;
+size_t slp_battery_pack(const slp_battery_t *m, uint8_t *buf, size_t cap);
+bool slp_battery_unpack(const uint8_t *p, size_t len, slp_battery_t *m);
 
 typedef struct {
     uint8_t transfer_id;

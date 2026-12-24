@@ -37,4 +37,5 @@ void test_fuzz(void);
 void test_coalesce(void);
 void test_nam(void);
 void test_tuner_note(void);
+void test_battery_level(void);
 void test_receiver(void);
