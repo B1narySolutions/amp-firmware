@@ -8,6 +8,9 @@
 namespace board_io {
 const char *const kBoardName = "combined";
 
+// Full scale, so it doesn't drift with the battery while recording.
+static constexpr float kLineGain = 1.0f;
+
 static daisy::I2CHandle i2c;
 static daisy::GPIO headphone_enable_pin;
 static daisy::GPIO speaker_off_pin;
@@ -58,7 +61,7 @@ Outputs Update(bool powered, float battery_volts) noexcept {
     speaker_off_pin.Write(speaker_amp.ShutDown());
     speaker_fault.store(speaker_amp.Faulted(), std::memory_order_relaxed);
 
-    return {speaker_amp.Ready(), speaker_level::ForBattery(battery_volts), headphone_amp.Gain()};
+    return {speaker_amp.Ready(), speaker_amp.Faulted(), speaker_level::ForBattery(battery_volts), kLineGain, headphone_amp.Gain()};
 }
 
 bool SpeakerFault() { return speaker_fault.load(std::memory_order_relaxed); }

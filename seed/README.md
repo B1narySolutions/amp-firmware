@@ -113,8 +113,9 @@ that build has never run on one. On both boards this firmware also:
 - **Mutes the speaker while headphones are in.** The speaker fades out, then
   `SPK_EN` goes low; unplugging does the reverse. On rev 2 the speaker send also
   runs 5 dB below the headphones' level, where the speaker amp starts to clip on
-  the battery. On the combined board, LINE OUT carries the speaker send, so it is
-  silent then too.
+  the battery. On the combined board LINE OUT shares the speaker send, and keeps
+  playing at a steady level while headphones are in or the speaker is off after a
+  fault. It drops out for under 0.1 s at each change, and follows the master volume.
 - **Resets if audio stops.** The STM32's watchdog (10 ms) is fed only from the
   audio callback, so a hang silences both outputs.
 

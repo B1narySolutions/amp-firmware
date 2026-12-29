@@ -129,8 +129,10 @@ static void AudioCallback(daisy::AudioHandle::InputBuffer input_channels, daisy:
     OutputStage::Controls controls;
     controls.powered = powered;
     controls.speaker_on = !headphones && outputs.speaker_ready;
+    controls.line_on = outputs.line_gain > 0.0f && (headphones || outputs.speaker_faulted);
     controls.play = !pause;
     controls.speaker_gain = outputs.speaker_gain;
+    controls.line_gain = outputs.line_gain;
     controls.headphone_makeup = HeadphoneMakeup(outputs.headphone_gain, volume);
     output_stage.Process(output_channels[0], output_channels[0], output_channels[1], frame_count, controls);
     speaker_pin.Write(output_stage.SpeakerEnabled());

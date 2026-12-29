@@ -95,7 +95,7 @@ struct Outputs {
     float headphones, speaker;
 };
 static constexpr float kSpeakerGain = speaker_level::kFixedGain;
-static OutputStage::Controls MakeControls(bool powered, bool headphones_in, bool play, float headphone_makeup = 1.0f) { return {powered, !headphones_in, play, kSpeakerGain, headphone_makeup}; }
+static OutputStage::Controls MakeControls(bool powered, bool headphones_in, bool play, float headphone_makeup = 1.0f) { return {powered, !headphones_in, false, play, kSpeakerGain, 0.0f, headphone_makeup}; }
 static Outputs Run(OutputStage &stage, float value, int blocks, bool powered, bool headphones_in, bool play, float headphone_makeup = 1.0f) {
     float headphones[48], speaker[48];
     for (int b = 0; b < blocks; ++b) {
@@ -158,6 +158,60 @@ static void TestOutputStage() {
     assert(headphones[0] < 0.12f && std::fabs(headphones[47] - 0.5f) < 1e-6f);
     assert(std::all_of(std::begin(speaker), std::end(speaker), [](float v) { return std::fabs(v - 0.1f * kSpeakerGain) < 1e-7f; }));
     assert(Run(quiet, 0.5f, 1, true, false, true, 5.0f).headphones == 1.0f);
+}
+
+static void TestLineOutput() {
+    OutputStage stage;
+    float input[48], headphones[48], speaker[48];
+    std::fill(std::begin(input), std::end(input), 1.0f);
+    float loudest = 0.0f;
+    const auto run = [&](int blocks, bool speaker_on, bool line_on) {
+        loudest = 0.0f;
+        for (int b = 0; b < blocks; ++b) {
+            const bool was_enabled = stage.SpeakerEnabled();
+            const float before = speaker[47];
+            stage.Process(input, headphones, speaker, 48, {true, speaker_on, line_on, true, kSpeakerGain, 1.0f, 1.0f});
+            // SPK_EN only changes in silence, and the speaker never gets more than its limit.
+            if (stage.SpeakerEnabled() != was_enabled)
+                assert(before == 0.0f && speaker[0] <= OutputFade::kStep);
+            const float peak = *std::max_element(std::begin(speaker), std::end(speaker));
+            assert(!stage.SpeakerEnabled() || peak <= kSpeakerGain);
+            loudest = std::max(loudest, peak);
+        }
+    };
+    speaker[47] = 0.0f;
+
+    run(100, true, false);
+    assert(stage.SpeakerEnabled() && speaker[47] == kSpeakerGain);
+
+    // Headphones go in.
+    run(22, false, true);
+    assert(!stage.SpeakerEnabled());
+    run(OutputStage::kMuteBlocks - 3, false, true);
+    assert(loudest == 0.0f);
+    run(30, false, true);
+    assert(!stage.SpeakerEnabled() && speaker[47] == 1.0f && headphones[47] == 1.0f);
+
+    // And out.
+    run(22, true, false);
+    assert(!stage.SpeakerEnabled());
+    run(100, true, false);
+    assert(stage.SpeakerEnabled() && speaker[47] == kSpeakerGain);
+
+    // Out again before the fade ends: the speaker just fades back.
+    run(5, false, true);
+    assert(stage.SpeakerEnabled());
+    run(30, true, false);
+    assert(speaker[47] == kSpeakerGain);
+
+    // The first blocks after power-up, before the headphone detect settles.
+    OutputStage booting;
+    for (int b = 0; b < 15; ++b) {
+        booting.Process(input, headphones, speaker, 48, {true, false, true, true, kSpeakerGain, 1.0f, 1.0f});
+        assert(speaker[47] == 0.0f);
+    }
+    booting.Process(input, headphones, speaker, 48, {false, false, true, true, kSpeakerGain, 1.0f, 1.0f});
+    assert(speaker[47] == 0.0f && !booting.SpeakerEnabled());
 }
 
 static void TestSpeakerLevel() {
@@ -382,6 +436,7 @@ int main() {
     TestDebounce();
     TestOutputFade();
     TestOutputStage();
+    TestLineOutput();
     TestSpeakerLevel();
     TestSpeakerAmp();
     TestHeadphoneAmp();

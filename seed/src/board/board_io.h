@@ -15,7 +15,10 @@ void Poll(float volume);
 struct Outputs {
     // False while the speaker amp is starting, shut down or faulted.
     bool speaker_ready;
+    bool speaker_faulted;
     float speaker_gain;
+    // The speaker send's level for LINE OUT while the speaker is muted, 0 on a board without one.
+    float line_gain;
     // The headphone amp's own gain, 1 where the firmware can't set it.
     float headphone_gain;
 };
