@@ -54,7 +54,7 @@ def main():
             close("gain spread dB", t["linearity"]["gain_spread_db"], 0.0, 0.3),
             check("no glitches without a dropout", t["continuity"]["glitches"] == 0, str(t["continuity"]["glitches"])),
             close("+5V", t["supply"]["mean_v"], 4.95, 0.005),
-            check("J4 empty", not t["headphone_detect"]["plugged_in"]),
+            check("headphone jack empty", not t["headphone_detect"]["plugged_in"]),
         ]
 
         checks = run.write_outputs(results, the_suite, tmp / "full")
@@ -66,25 +66,25 @@ def main():
         the_suite = suite.Suite(dev.SimulatedDevice(dropout_at=5 * 48000 + 17), tmp / "dropout", log=lambda *_: None)
         results_ok.append(check("one glitch found", the_suite.continuity(0)["glitches"] == 1))
 
-        for loop in ("J4 to J1", "J4 to J2"):
-            print(f"{loop}:")
-            sim = dev.SimulatedDevice(loop=loop)
-            the_suite = suite.Suite(sim, tmp / loop, log=lambda *_: None)
+        for board, loop, name in (("rev2", (0, 0), "J4 to J1"), ("rev2", (0, 1), "J4 to J2"), ("combined", (0, 1), "PHONES to AUX IN")):
+            print(f"{board}, {name}:")
+            sim = dev.SimulatedDevice(loop=loop, board=board)
+            the_suite = suite.Suite(sim, tmp / name, log=lambda *_: None)
             results = {"meta": {"label": "", "notes": "", "started": "now", "git": "test", "port": "simulated"}}
             results.update(the_suite.run())
             t = results["tests"]
             failed = [c["name"] for c in report.evaluate(results, run.HERE / "limits.json") if c["status"] == "FAIL"]
             results_ok += [
-                check("loop found", t["routing"]["loop"] == loop, str(t["routing"]["loop"])),
+                check("loop found", t["routing"]["loop"] == name, str(t["routing"]["loop"])),
                 close("loop gain dB", t["routing"]["loop_gain_db"], sim.gain_db, 0.2),
                 check("inverted by the headphone amp", t["sweep"]["polarity"] == "inverted"),
-                check("plug seen in J4", t["headphone_detect"]["plugged_in"]),
+                check("plug seen in the headphone jack", t["headphone_detect"]["plugged_in"]),
                 check("no failed checks", not failed, str(failed)),
             ]
 
         print("headphone detect stuck:")
-        the_suite = suite.Suite(dev.SimulatedDevice(loop="J4 to J1"), tmp / "stuck", log=lambda *_: None)
-        _, detect = the_suite.board_signals({"loopback": True, "loop": "J5 to J1"})
+        the_suite = suite.Suite(dev.SimulatedDevice(loop=(0, 0)), tmp / "stuck", log=lambda *_: None)
+        _, detect = the_suite.board_signals({"loopback": True, "out_channel": 1})
         results_ok.append(check("mismatch with the cable found", not detect["matches_loop"]))
 
         print("+5V off:")

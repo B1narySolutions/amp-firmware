@@ -23,31 +23,43 @@ class OutputFade {
     float gain_ = 0.0f;
 };
 
-// The rules are in the rev 2 board's DESIGN.md, "Firmware requirements".
+// The rules are in the boards' DESIGN.md, "Firmware requirements".
 class OutputStage {
   public:
-    // The speaker amp clips on the battery above about 5 dB below full scale.
-    static constexpr float kSpeakerGain = 0.5623413f;
+    struct Controls {
+        // The supply gate's answer.
+        bool powered;
+        // No headphones, and a speaker amp that is ready.
+        bool speaker_on;
+        bool play;
+        float speaker_gain;
+        // See HeadphoneMakeup.
+        float headphone_makeup;
+    };
 
-    // powered is the supply gate's answer. The input may be either output's buffer.
-    void Process(const float *input, float *headphones, float *speaker, std::size_t frame_count, bool powered, bool headphones_in, bool play) noexcept {
+    // The input may be either output's buffer.
+    void Process(const float *input, float *headphones, float *speaker, std::size_t frame_count, const Controls &controls) noexcept {
+        const bool powered = controls.powered;
         // The amp is muted only once its signal has faded, and unmuted before it fades in.
         if (!powered) {
             fade_.Mute();
             speaker_fade_.Mute();
             speaker_enabled_ = false;
-        } else if (!headphones_in) {
+        } else if (controls.speaker_on) {
             speaker_enabled_ = true;
         } else if (speaker_fade_.Silent()) {
             speaker_enabled_ = false;
         }
 
+        const float makeup_step = (controls.headphone_makeup - headphone_makeup_) / static_cast<float>(frame_count);
         for (std::size_t i = 0; i < frame_count; ++i) {
-            const float sample = std::isfinite(input[i]) ? std::clamp(input[i], -1.0f, 1.0f) : 0.0f;
-            const float level = sample * fade_.Next(powered && play);
-            headphones[i] = level;
-            speaker[i] = level * speaker_fade_.Next(powered && !headphones_in) * kSpeakerGain;
+            const float sample = std::isfinite(input[i]) ? input[i] : 0.0f;
+            const float fade = fade_.Next(powered && controls.play);
+            headphone_makeup_ += makeup_step;
+            headphones[i] = std::clamp(sample * headphone_makeup_, -1.0f, 1.0f) * fade;
+            speaker[i] = std::clamp(sample, -1.0f, 1.0f) * fade * speaker_fade_.Next(powered && controls.speaker_on) * controls.speaker_gain;
         }
+        headphone_makeup_ = controls.headphone_makeup;
     }
 
     bool SpeakerEnabled() const noexcept { return speaker_enabled_; }
@@ -58,4 +70,5 @@ class OutputStage {
     OutputFade fade_;
     OutputFade speaker_fade_;
     bool speaker_enabled_ = false;
+    float headphone_makeup_ = 1.0f;
 };

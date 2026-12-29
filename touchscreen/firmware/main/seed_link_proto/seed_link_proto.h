@@ -89,6 +89,7 @@ enum {
     SLP_SNAPSHOT_BEGIN = 0x15,
     SLP_SNAPSHOT_END   = 0x16,
     SLP_SET_TUNER      = 0x17,  // not state: outside snapshots, repeated each second while on
+    SLP_RESET_SPEAKER  = 0x18,  // a request, not state: no payload, sent once, and ignored without a fault
     // Seed -> ESP32: telemetry
     SLP_STATUS         = 0x20,
     SLP_METERS         = 0x21,
@@ -129,6 +130,7 @@ enum {
 #define SLP_STATUS_MODEL_FAILED  0x02
 #define SLP_STATUS_AUDIO_RUNNING 0x04
 #define SLP_STATUS_HAS_TUNER     0x08  // the Seed answers SET_TUNER with TUNER frames
+#define SLP_STATUS_SPEAKER_FAULT 0x10  // the speaker amp shut itself off; RESET_SPEAKER turns it on
 
 enum { SLP_SNAP_HELLO = 1, SLP_SNAP_PRESET = 2, SLP_SNAP_BOOT = 3, SLP_SNAP_PERIODIC = 4, SLP_SNAP_RESYNC = 5 };
 

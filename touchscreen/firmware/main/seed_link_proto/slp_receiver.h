@@ -40,6 +40,7 @@ typedef struct {
     // selects it again once it has uploaded it.
     void (*on_select_model)(void *ctx, const slp_select_model_t *m, const uint8_t *weights);
     void (*on_link)(void *ctx, bool up);
+    void (*on_reset_speaker)(void *ctx);
 #ifdef SLP_RX_TUNER
     // Repeated each second while the tuner page is open.
     void (*on_tuner)(void *ctx, bool on, bool mute);

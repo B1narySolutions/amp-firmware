@@ -1,6 +1,7 @@
 #include "ui_main.h"
 #include "ui_tuner.h"
 #include "ui_battery.h"
+#include "ui_speaker_fault.h"
 #include "amp_encoder.h"
 #include "ui_theme.h"
 #include "ui_effects_data.h"
@@ -432,6 +433,7 @@ static void build_top_bar(lv_obj_t *screen) {
     lv_obj_t *right = make_row(bar, 20);
     lv_obj_set_flex_grow(right, 1);
     lv_obj_set_flex_align(right, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    ui_speaker_fault_create(right, screen);
     ui_battery_create(right);
 
     lv_obj_t *save_btn = lv_button_create(right);
@@ -762,6 +764,7 @@ static void meter_timer_cb(lv_timer_t *t) {
     }
     amp_encoder_process();
     ui_battery_refresh();
+    ui_speaker_fault_refresh();
     apply_external_changes();
     amp_models_sync_from_seed();
     if (s_selected_fx == FX_AMP && !s_seed_only) {

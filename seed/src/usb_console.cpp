@@ -1,5 +1,6 @@
 #include "usb_console.h"
 #include "audio/nam_audio.h"
+#include "board/board_io.h"
 #include "diagnostics.h"
 #include "seed_link_proto.h"
 #include <algorithm>
@@ -13,6 +14,7 @@ static Handlers handlers{};
 static std::atomic<int32_t> amp_command{-1};
 static std::atomic<bool> cabinet_toggle_requested{false};
 static std::atomic<bool> bootloader_requested{false};
+static std::atomic<bool> speaker_reset_requested{false};
 static std::atomic<bool> stm_dfu_requested{false};
 // A signed count of 3 dB steps.
 static std::atomic<int32_t> volume_steps{0};
@@ -26,6 +28,8 @@ static void OnUsbReceive(uint8_t *data, uint32_t *byte_count) {
             amp_command.store(data[i] - '0', std::memory_order_relaxed);
         else if (data[i] == 'C' || data[i] == 'c')
             cabinet_toggle_requested.store(true, std::memory_order_relaxed);
+        else if (data[i] == 'F' || data[i] == 'f')
+            speaker_reset_requested.store(true, std::memory_order_relaxed);
         else if (data[i] == 'B')
             bootloader_requested.store(true, std::memory_order_relaxed);
         else if (data[i] == 'U') {
@@ -113,15 +117,18 @@ void Poll() {
     if (cabinet_toggle_requested.exchange(false, std::memory_order_relaxed))
         handlers.toggle_cabinet();
 
+    if (speaker_reset_requested.exchange(false, std::memory_order_relaxed))
+        handlers.reset_speaker();
+
     ApplyVolumeKeys();
     ApplyFxKey();
 }
 
 // Several lines, because libDaisy cuts a print off at 128 bytes.
 void PrintHeader() {
-    daisy::DaisySeed::PrintLine("--- NAM A2-Lite | %lu-sample blocks @ 48 kHz | budget %lu us/block", static_cast<unsigned long>(NamAudio::kBlockSize), static_cast<unsigned long>(diagnostics::kBlockBudgetUs));
+    daisy::DaisySeed::PrintLine("--- NAM A2-Lite | %s board | %lu-sample blocks @ 48 kHz | budget %lu us/block", board_io::kBoardName, static_cast<unsigned long>(NamAudio::kBlockSize), static_cast<unsigned long>(diagnostics::kBlockBudgetUs));
     daisy::DaisySeed::PrintLine("--- amps: 0=bypass 1=Twin65 2=AC30 3=JCM800 4=Princeton 5=Randall | C=cabinet EQ | + and - = volume");
     daisy::DaisySeed::PrintLine("--- effects: G=gate K=compressor O=Tube Screamer M=Big Muff H=chorus D=delay R=hall reverb S=spring reverb");
-    daisy::DaisySeed::PrintLine("--- update: B=Daisy bootloader U=STM32 DFU");
+    daisy::DaisySeed::PrintLine("--- F=turn the speaker back on after a fault | update: B=Daisy bootloader U=STM32 DFU");
 }
 }

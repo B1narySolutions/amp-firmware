@@ -1,5 +1,6 @@
+include make/board.mk
 TARGET = passthrough
-CPP_SOURCES = src/main.cpp src/amp_selection.cpp src/audio_engine.cpp src/usb_console.cpp src/diagnostics.cpp src/link/touchscreen_link.cpp src/link/link_uart.cpp src/audio/nam_processor.cpp src/audio/nam_audio.cpp src/audio/cab_filter.cpp src/audio/output_controls.cpp src/models/amp_models.cpp src/models/a2_lite.cpp
+CPP_SOURCES = src/main.cpp src/amp_selection.cpp src/audio_engine.cpp src/usb_console.cpp src/diagnostics.cpp src/link/touchscreen_link.cpp src/link/link_uart.cpp src/board/board_io_$(BOARD).cpp src/audio/nam_processor.cpp src/audio/nam_audio.cpp src/audio/cab_filter.cpp src/audio/output_controls.cpp src/models/amp_models.cpp src/models/a2_lite.cpp
 C_INCLUDES = -Isrc -Ibuild/generated
 CPP_STANDARD = -std=gnu++20
 OPT = -O3
@@ -18,6 +19,8 @@ CPP_SOURCES += $(FX_DIR)/effects.cpp $(FX_DIR)/tuner.cpp
 C_INCLUDES += -I$(FX_DIR)
 # Changes the receiver's config struct, so C and C++ must both see it.
 C_DEFS += -DSLP_RX_TUNER
+# Set before libDaisy's Makefile, whose plain BUILD_DIR = build an override beats.
+override BUILD_DIR := $(FIRMWARE_DIR)
 include $(SYSTEM_FILES_DIR)/Makefile
 
 # LoadAmpModel catches a failed load so audio still starts in bypass.

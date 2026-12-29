@@ -5,8 +5,18 @@ import numpy as np
 import analysis as an
 
 LOAD_PERCENT = 80
-# The rev 2 board's connectors, by (output, input). Output 0 is the headphones, 1 the speaker send.
-LOOPS = {(1, 0): "J5 to J1", (0, 0): "J4 to J1", (0, 1): "J4 to J2", (1, 1): "J5 to J2"}
+HEADPHONES = 0
+AUX = 1
+# Each board's connectors. Output 0 is the headphones, 1 the speaker send. The combined board brings
+# the speaker send out on LINE OUT.
+CONNECTORS = {
+    "rev2": {"outputs": ("J4", "J5"), "inputs": ("J1", "J2")},
+    "combined": {"outputs": ("PHONES", "LINE OUT"), "inputs": ("GUITAR", "AUX IN")},
+}
+
+
+def loop_name(board, out_ch, in_ch):
+    return f"{CONNECTORS[board]['outputs'][out_ch]} to {CONNECTORS[board]['inputs'][in_ch]}"
 
 
 def write_wav(path, frames):
@@ -26,6 +36,7 @@ class Suite:
         self.captures = out_dir / "captures"
         self.captures.mkdir(parents=True, exist_ok=True)
         self.log = log
+        self.board = "rev2"
         self.timing = {"max_us": 0, "overruns": 0, "callbacks": 0}
         self.plots = {}
 
@@ -50,7 +61,8 @@ class Suite:
         loopback = bool(gains[out_ch, in_ch] > -40.0)
         return {
             "loopback": loopback,
-            "loop": LOOPS[int(out_ch), int(in_ch)] if loopback else None,
+            "loop": loop_name(self.board, int(out_ch), int(in_ch)) if loopback else None,
+            "out_channel": int(out_ch),
             "output": "LR"[out_ch],
             "input": "LR"[in_ch],
             "in_channel": int(in_ch),
@@ -148,11 +160,12 @@ class Suite:
         supply = {"mean_v": round(float(volts.mean()), 3), "peak_to_peak_v": round(float(np.ptp(volts)), 4)}
         detect = {"plugged_in": bool(plugged.mean() > 0.5), "changes": int(np.count_nonzero(np.diff(plugged)))}
         if routing["loopback"]:
-            detect["matches_loop"] = detect["plugged_in"] == routing["loop"].startswith("J4")
+            detect["matches_loop"] = detect["plugged_in"] == (routing["out_channel"] == HEADPHONES)
         return supply, detect
 
     def run(self):
         results = {"device": self.device.identify(), "tests": {}}
+        self.board = results["device"]["audio_board"]
         tests = results["tests"]
 
         # First, because the rest analyze the input the loopback reaches.

@@ -3,7 +3,7 @@ import json
 import numpy as np
 
 import analysis as an
-from suite import LOAD_PERCENT
+from suite import AUX, LOAD_PERCENT
 
 MISSING = object()
 
@@ -23,7 +23,7 @@ def lookup(results, path):
 def evaluate(results, limits_path):
     """SKIP means the test didn't run, e.g. no loopback cable or no firmware check."""
     checks = []
-    into_aux = lookup(results, "tests.routing.loop") in ("J4 to J2", "J5 to J2")
+    into_aux = lookup(results, "tests.routing.loopback") and lookup(results, "tests.routing.in_channel") == AUX
     for limit in json.loads(limits_path.read_text())["checks"]:
         if into_aux:
             limit = {**limit, **limit.get("into_aux", {})}
@@ -151,7 +151,7 @@ def markdown(results, checks, plots):
         lines += ["", "## Continuity", "", f"{c['glitches']} glitches in {c['seconds']} s with the CPU at {c['load_percent']} % (residual {c['residual_dbfs']} dBFS, threshold {c['threshold_dbfs']} dBFS)."]
     if "supply" in tests:
         supply, detect = tests["supply"], tests["headphone_detect"]
-        lines += ["", "## Board signals", "", f"- +5V: {supply['mean_v']} V, {supply['peak_to_peak_v']} V peak to peak", f"- Headphone detect: {'plug in J4' if detect['plugged_in'] else 'J4 empty'}, {detect['changes']} changes"]
+        lines += ["", "## Board signals", "", f"- +5V: {supply['mean_v']} V, {supply['peak_to_peak_v']} V peak to peak", f"- Headphone detect: {'plug in' if detect['plugged_in'] else 'jack empty'}, {detect['changes']} changes"]
     if "timing" in tests:
         t = tests["timing"]
         lines += ["", f"Test firmware callbacks: {t['callbacks']}, worst {t['max_us']} us, {t['overruns']} overruns."]

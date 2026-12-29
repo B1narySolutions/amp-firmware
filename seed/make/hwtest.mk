@@ -1,5 +1,6 @@
+include make/board.mk
 TARGET = hwtest
-CPP_SOURCES = src/hwtest/main.cpp
+CPP_SOURCES = src/hwtest/main.cpp src/board/board_io_$(BOARD).cpp
 C_INCLUDES = -Isrc -I$(LIBDAISY_DIR)/Middlewares/ST/STM32_USB_Device_Library/Class/CDC/Inc
 CPP_STANDARD = -std=gnu++20
 OPT = -O2
@@ -10,7 +11,7 @@ APP_TYPE = BOOT_SRAM
 LDSCRIPT = make/STM32H750IB_sram_app.lds
 # Set before libDaisy's Makefile, whose plain BUILD_DIR = build an override
 # beats; its rules expand the directory as they are read.
-override BUILD_DIR := build/hwtest-fw
+override BUILD_DIR := $(HWTEST_DIR)
 include $(SYSTEM_FILES_DIR)/Makefile
 include make/warnings.mk
 CPPFLAGS += $(FIRMWARE_WARNINGS)

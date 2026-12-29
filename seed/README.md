@@ -50,6 +50,16 @@ make upload
 make monitor
 ```
 
+That is for the rev 2 audio board. For the combined audio and power board (amp-hardware's
+`combined-board`), add `BOARD=combined` to `make`, `make upload` and `make hwtest`. The serial header
+names the board the firmware was built for. The combined board's build also:
+
+- sets up the headphone amp over I2C, and uses its volume control for most of the master volume;
+- sets the speaker's highest level from the battery voltage, about 17 W on a full pack (calculated,
+  not measured);
+- keeps the speaker off after its amp reports a fault, until you press `F` in the serial monitor or
+  "Turn speaker on" on the touchscreen.
+
 The firmware is too big for the Seed's 128 KB internal flash, so it runs under the Daisy bootloader:
 the bootloader sits in the internal flash, the firmware in the 8 MB QSPI flash, and at power-up the
 bootloader copies it into the AXI SRAM and starts it, 2 s after power-up. `make upload`
@@ -90,21 +100,21 @@ outputs carry the mix: output 1 is the headphones and output 2 the speaker
 send. Switching models or toggling bypass or the cabinet fades out, makes the
 change and fades back in.
 
-This firmware is for the **rev 2 audio board** (`legacy/audio-board/rev2` in
+By default this firmware is for the **rev 2 audio board** (`legacy/audio-board/rev2` in
 amp-hardware). The last firmware for rev 1, with its volume and tone knobs, is
-the tag `audio-board-rev1`. The combined audio and power board that comes next
-("rev 3", `amp-board/` in amp-hardware) needs firmware changes that aren't
-written yet: a headphone amp set over I2C, a speaker amp shutdown pin and a fault
-input. On rev 2 this firmware also:
+the tag `audio-board-rev1`. `BOARD=combined` builds it for the combined audio and
+power board instead (see "Upload and play"). No combined board has been built yet, so
+that build has never run on one. On both boards this firmware also:
 
 - **Plays only while +5V is up.** `5V_SENSE` must read above 2.35 V (+5V at
   4.7 V) for 10 ms before audio starts, and audio stops when it falls below 2.2 V.
   On USB alone both outputs stay silent, because the headphone amp has no
   supply, and the console prints `>>> +5V LOW`.
 - **Mutes the speaker while headphones are in.** The speaker fades out, then
-  `SPK_EN` goes low; unplugging does the reverse. The speaker send also runs
-  5 dB below the headphones' level, where the speaker amp starts to clip on
-  the battery.
+  `SPK_EN` goes low; unplugging does the reverse. On rev 2 the speaker send also
+  runs 5 dB below the headphones' level, where the speaker amp starts to clip on
+  the battery. On the combined board, LINE OUT carries the speaker send, so it is
+  silent then too.
 - **Resets if audio stops.** The STM32's watchdog (10 ms) is fed only from the
   audio callback, so a hang silences both outputs.
 

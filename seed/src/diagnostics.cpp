@@ -21,6 +21,8 @@ uint32_t report_count = 0;
 bool board_reported = false;
 bool reported_supply = false;
 bool reported_headphones = false;
+bool reported_speaker_fault = false;
+bool reported_headphone_failure = false;
 diagnostics::TimingSummary timing{};
 
 #ifdef A2_LITE_PROFILE
@@ -64,6 +66,16 @@ void ReportProfile() {
 }
 #endif
 
+void ReportAmps(const diagnostics::StatusSnapshot &snapshot) {
+    if (snapshot.speaker_fault != reported_speaker_fault)
+        daisy::DaisySeed::PrintLine(snapshot.speaker_fault ? ">>> SPEAKER FAULT: the speaker amp shut itself off. Check the speaker wires, then F turns it back on" : ">>> speaker fault cleared");
+    reported_speaker_fault = snapshot.speaker_fault;
+
+    if (snapshot.headphone_amp_failed != reported_headphone_failure)
+        daisy::DaisySeed::PrintLine(snapshot.headphone_amp_failed ? "ERROR: the headphone amp doesn't answer on I2C, so the headphones are silent" : ">>> headphone amp answers again");
+    reported_headphone_failure = snapshot.headphone_amp_failed;
+}
+
 void ReportBoard(const diagnostics::StatusSnapshot &snapshot) {
     const bool supply_changed = !board_reported || snapshot.supply_good != reported_supply;
     const bool headphones_changed = snapshot.headphones_in != reported_headphones;
@@ -81,7 +93,7 @@ void ReportBoard(const diagnostics::StatusSnapshot &snapshot) {
     if (supply_changed)
         daisy::DaisySeed::PrintLine(">>> +5V good (%lu mV)", millivolts);
     if (supply_changed || headphones_changed)
-        daisy::DaisySeed::PrintLine(snapshot.headphones_in ? ">>> headphones plugged in (J4): speaker output (J5) muted" : ">>> no headphones plugged in (J4): speaker output (J5) on");
+        daisy::DaisySeed::PrintLine(snapshot.headphones_in ? ">>> headphones plugged in: speaker output muted" : ">>> no headphones plugged in: speaker output on");
 }
 }
 
@@ -135,7 +147,7 @@ void ReportIfDue(daisy::DaisySeed &seed, const StatusSnapshot &snapshot) {
     seed.SetLed(led_on);
     if (report_count++ % 20 == 0) {
         usb_console::PrintHeader();
-        daisy::DaisySeed::PrintLine("--- battery: %lu mV", static_cast<unsigned long>(snapshot.battery_volts * 1000.0f + 0.5f));
+        daisy::DaisySeed::PrintLine("--- battery: %lu mV | speaker level: at most %lu%% of full scale", static_cast<unsigned long>(snapshot.battery_volts * 1000.0f + 0.5f), static_cast<unsigned long>(snapshot.speaker_level * 100.0f + 0.5f));
     }
 
     const uint32_t callbacks = audio_callbacks.exchange(0);
@@ -158,6 +170,7 @@ void ReportIfDue(daisy::DaisySeed &seed, const StatusSnapshot &snapshot) {
     if (overrun_count)
         daisy::DaisySeed::PrintLine(">>> OVERRUN: %lu audio blocks took longer than %lu us", static_cast<unsigned long>(overrun_count), static_cast<unsigned long>(kBlockBudgetUs));
     ReportBoard(snapshot);
+    ReportAmps(snapshot);
 
     // hwtest/firmware_check.py matches this message.
     if (const uint32_t allocations = callback_allocations.exchange(0))

@@ -47,6 +47,9 @@ void seed_link_init(void);
 void seed_link_get_stats(seed_link_stats_t *out);
 // False if not connected. rtt_ms updates when the reply arrives.
 bool seed_link_ping(void);
+// Asks the Seed to turn its speaker amp back on after a fault
+// (SLP_STATUS_SPEAKER_FAULT). False if not connected.
+bool seed_link_reset_speaker(void);
 void seed_link_reset_counters(void);
 const char *seed_link_transport(void);
 

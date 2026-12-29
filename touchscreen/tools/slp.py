@@ -11,21 +11,21 @@ FLAG_ACK_REQ = 0x01
 
 HELLO, HEARTBEAT, PING, PONG, ACK, LOG = 0x01, 0x02, 0x03, 0x04, 0x05, 0x06
 SET_PARAMS, SET_FX_STATE, SET_CHAIN, SET_MASTER, SELECT_MODEL = 0x10, 0x11, 0x12, 0x13, 0x14
-SNAPSHOT_BEGIN, SNAPSHOT_END, SET_TUNER = 0x15, 0x16, 0x17
+SNAPSHOT_BEGIN, SNAPSHOT_END, SET_TUNER, RESET_SPEAKER = 0x15, 0x16, 0x17, 0x18
 STATUS, METERS, TUNER, BATTERY = 0x20, 0x21, 0x22, 0x23
 MODEL_BEGIN, MODEL_CHUNK, MODEL_COMMIT, MODEL_RESULT, MODEL_ABORT = 0x30, 0x31, 0x32, 0x33, 0x34
 
 TYPE_NAMES = {v: k for k, v in dict(
     HELLO=HELLO, HEARTBEAT=HEARTBEAT, PING=PING, PONG=PONG, ACK=ACK, LOG=LOG, SET_PARAMS=SET_PARAMS,
     SET_FX_STATE=SET_FX_STATE, SET_CHAIN=SET_CHAIN, SET_MASTER=SET_MASTER, SELECT_MODEL=SELECT_MODEL,
-    SNAPSHOT_BEGIN=SNAPSHOT_BEGIN, SNAPSHOT_END=SNAPSHOT_END, SET_TUNER=SET_TUNER, STATUS=STATUS, METERS=METERS, TUNER=TUNER, BATTERY=BATTERY,
+    SNAPSHOT_BEGIN=SNAPSHOT_BEGIN, SNAPSHOT_END=SNAPSHOT_END, SET_TUNER=SET_TUNER, RESET_SPEAKER=RESET_SPEAKER, STATUS=STATUS, METERS=METERS, TUNER=TUNER, BATTERY=BATTERY,
     MODEL_BEGIN=MODEL_BEGIN, MODEL_CHUNK=MODEL_CHUNK, MODEL_COMMIT=MODEL_COMMIT,
     MODEL_RESULT=MODEL_RESULT, MODEL_ABORT=MODEL_ABORT).items()}
 
 ROLE_UI, ROLE_SEED, ROLE_MOCK_SEED = 1, 2, 3
 OK, ERR_STATE, ERR_CRC, ERR_RANGE, ERR_NO_MEMORY, ERR_BUSY, ERR_REJECTED, ERR_TIMEOUT = range(8)
 MODEL_BUILTIN, MODEL_UPLOADED, MODEL_BYPASS = 1, 2, 3
-STATUS_BYPASS, STATUS_MODEL_FAILED, STATUS_AUDIO_RUNNING, STATUS_HAS_TUNER = 0x01, 0x02, 0x04, 0x08
+STATUS_BYPASS, STATUS_MODEL_FAILED, STATUS_AUDIO_RUNNING, STATUS_HAS_TUNER, STATUS_SPEAKER_FAULT = 0x01, 0x02, 0x04, 0x08, 0x10
 SNAP_REASONS = {1: "hello", 2: "preset", 3: "boot", 4: "periodic", 5: "resync"}
 FX_NAMES = {1: "gate", 2: "comp", 3: "eq", 4: "drive", 5: "amp", 6: "octave", 7: "chorus",
             8: "phaser", 9: "tremolo", 10: "delay", 11: "reverb", 12: "cab"}
@@ -307,6 +307,12 @@ def unpack_set_tuner(p):
     return dict(on=bool(p[0]), mute=bool(p[1]))
 
 
+def unpack_reset_speaker(p):
+    if p:
+        raise ValueError("bad RESET_SPEAKER")
+    return {}
+
+
 def pack_tuner(freq_mhz, level_cdb, clarity):
     if not 0 <= clarity <= 100:
         raise ValueError("bad TUNER clarity")
@@ -370,7 +376,7 @@ UNPACKERS = {
     SET_PARAMS: unpack_set_params, SET_FX_STATE: unpack_set_fx_state, SET_CHAIN: unpack_set_chain,
     SET_MASTER: unpack_set_master, SELECT_MODEL: unpack_select_model, SNAPSHOT_BEGIN: unpack_snapshot,
     SNAPSHOT_END: unpack_snapshot, STATUS: unpack_status, METERS: unpack_meters, MODEL_BEGIN: unpack_model_begin,
-    SET_TUNER: unpack_set_tuner, TUNER: unpack_tuner, BATTERY: unpack_battery,
+    SET_TUNER: unpack_set_tuner, RESET_SPEAKER: unpack_reset_speaker, TUNER: unpack_tuner, BATTERY: unpack_battery,
     MODEL_CHUNK: unpack_model_chunk, MODEL_COMMIT: unpack_model_end, MODEL_RESULT: unpack_model_end,
     MODEL_ABORT: unpack_model_end, LOG: lambda p: p.decode("utf-8", errors="replace"),
 }

@@ -18,7 +18,8 @@ Headers say which thread may call what, where it matters.
 - `src/amp_selection.h`: which amp, uploaded profile or bypass runs, and when to load it.
 - `src/usb_console.h`: USB serial bench commands. `src/diagnostics.h`: callback timing, allocation
   guard, and 1 Hz status / profile reporting.
-- `src/link/`: the touchscreen's messages. `src/board/`: the rev 2 audio board.
+- `src/link/`: the touchscreen's messages. `src/board/`: the boards. `rev2.h` has the pins both
+  share, and `board_io.h` is what differs, chosen with `BOARD=rev2` (the default) or `BOARD=combined`.
 - `src/audio/nam_audio.h`: the amp's signal path. `src/models/a2_lite.h`: the engine, where the time
   goes.
 - `models/amps.json`: the list of amps. The build or `make test` fails if `AmpId`, the engine's shape

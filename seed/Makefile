@@ -1,14 +1,16 @@
 .DEFAULT_GOAL := build
 JOBS ?= 4
+include make/board.mk
+export BOARD
 
-.PHONY: install download-models build model upload program-dfu monitor format format-check clang-format-version check check-patterns check-size check-comment-only update-engine-digests compiledb test viz viz-docs viz-report hwtest hwtest-build hwtest-upload hwtest-sim clean help
+.PHONY: install download-models build model upload program-dfu monitor format format-check clang-format-version check check-patterns check-size check-comment-only update-engine-digests compiledb test viz viz-docs viz-report hwtest hwtest-build hwtest-upload hwtest-sim build-all-boards clean help
 install: ## Install the ARM toolchain and dfu-util, and fetch pinned libDaisy and NAM Core into libs/.
 	bash scripts/install.sh
 
 download-models: ## Download the amp models in models/amps.json to models/local/ (Git-ignored).
 	bash scripts/download_models.sh
 
-build: ## Build libDaisy and the firmware, with every amp model embedded (the default).
+build: ## Build libDaisy and the firmware, with every amp model embedded (the default; BOARD=combined for the combined board).
 	@command -v arm-none-eabi-g++ >/dev/null || { echo 'Missing ARM compiler; run make install.'; exit 1; }
 	@test -f libs/libDaisy/core/Makefile || { echo 'Run make install first.'; exit 1; }
 	$(MAKE) -C libs/libDaisy -j$(JOBS) OPT=-Os
@@ -17,7 +19,7 @@ build: ## Build libDaisy and the firmware, with every amp model embedded (the de
 # The running firmware enters the bootloader itself (else BOOT + RESET).
 upload: build ## Build and flash through the Daisy bootloader (PORT=... picks a port; PROFILE=1 adds cycle counts).
 	@command -v dfu-util >/dev/null || { echo 'Run make install first.'; exit 1; }
-	SEED_PORT="$(PORT)" bash scripts/flash_boot.sh build/passthrough.bin
+	SEED_PORT="$(PORT)" bash scripts/flash_boot.sh $(FIRMWARE_DIR)/passthrough.bin
 
 program-dfu: upload
 
@@ -60,9 +62,9 @@ hwtest-build:
 
 hwtest-upload: hwtest-build ## Flash only the hardware test firmware.
 	@command -v dfu-util >/dev/null || { echo 'Run make install first.'; exit 1; }
-	SEED_PORT="$(PORT)" bash scripts/flash_boot.sh build/hwtest-fw/hwtest.bin
+	SEED_PORT="$(PORT)" bash scripts/flash_boot.sh $(HWTEST_DIR)/hwtest.bin
 
-hwtest: $(HWTEST_VENV_STAMP) ## Measure a rev 2 audio board through a loopback cable (docs/hardware-tests.md).
+hwtest: $(HWTEST_VENV_STAMP) ## Measure a board through a loopback cable (docs/hardware-tests.md).
 	.venv/bin/python -B hwtest/run.py $(HWTEST_ARGS)
 
 hwtest-sim: $(HWTEST_VENV_STAMP) ## Run the hardware test suite against a simulated loopback, with no board.
@@ -97,14 +99,17 @@ format-check: ## Fail if any of it is unformatted.
 check-patterns: ## Fail on banned code patterns and on model weights in Git.
 	python3 -B scripts/check_patterns.py
 
-check-size: ## Hold both firmware images to make/size_limits.json.
+check-size: ## Hold every firmware image to make/size_limits.json.
 	python3 -B scripts/check_size.py
 
 BASE ?= origin/main
-check-comment-only: ## Fail unless both firmware images are byte-identical to BASE's (default origin/main).
+check-comment-only: ## Fail unless the rev 2 firmware images are byte-identical to BASE's (default origin/main).
 	bash scripts/check_comment_only.sh $(BASE)
 
-check: build hwtest-build check-size test format-check check-patterns hwtest-sim ## Run everything CI runs on the Seed. Do this before calling a change done.
+build-all-boards:
+	$(foreach board,$(BOARDS),$(MAKE) BOARD=$(board) build hwtest-build &&) true
+
+check: build-all-boards check-size test format-check check-patterns hwtest-sim ## Run everything CI runs on the Seed. Do this before calling a change done.
 
 clean: ## Remove build outputs, but not the models or libs/.
 	rm -rf build

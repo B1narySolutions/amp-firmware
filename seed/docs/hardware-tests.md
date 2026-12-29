@@ -1,6 +1,7 @@
 # Hardware tests
 
-`make hwtest` measures the rev 2 audio board's audio chain with a single cable
+`make hwtest` measures the audio chain of a rev 2 audio board, or with
+`BOARD=combined` a combined audio and power board, with a single cable
 and no other equipment. It writes a report with pass/fail checks, plots and the
 raw recordings. For a rev 1 board, use the version at the tag `audio-board-rev1`.
 
@@ -9,9 +10,11 @@ raw recordings. For a rev 1 board, use the version at the tag `audio-board-rev1`
 1. **Disconnect the speaker and don't wear headphones.** The test plays at full
    scale. At the end the main firmware runs with its output still cabled to its
    input, which can howl.
-2. Power the board through J6 with 5 V, and connect the Seed3 over USB, running
+2. Power the board (rev 2: 5 V on J6; combined: 12 V IN), and connect the Seed3 over USB, running
    any firmware from this repository.
-3. Fit one loopback cable. Start with J5 to J1.
+3. Fit one loopback cable. Start with the first in the table.
+
+   On a rev 2 board:
 
    | Cable | Tests | Wiring | Expected loop gain |
    | --- | --- | --- | --- |
@@ -19,7 +22,15 @@ raw recordings. For a rev 1 board, use the version at the tag `audio-board-rev1`
    | J4 to J1 | Headphone amp, guitar input | J4's tip to J1's tip, sleeve to sleeve, J4's ring unconnected | About −7 dB, inverted |
    | J4 to J2 | Headphone amp, AUX input | A stereo 3.5 mm cable | About −29 dB, inverted |
 
-   The gains are calculated from the schematic, not measured.
+   On a combined board:
+
+   | Cable | Tests | Wiring | Expected loop gain |
+   | --- | --- | --- | --- |
+   | LINE OUT to GUITAR | Line output, guitar input | A guitar cable; PHONES empty | About −3 dB |
+   | PHONES to GUITAR | Headphone amp, guitar input | PHONES' tip to GUITAR's tip, sleeve to sleeve, PHONES' ring unconnected | About −3 dB, inverted |
+   | PHONES to AUX IN | Headphone amp, AUX input | A stereo 3.5 mm cable | About −25 dB, inverted |
+
+   The gains are calculated from the schematics, not measured.
 4. Run:
 
    ```sh
@@ -39,11 +50,11 @@ The run takes about two minutes:
 The board is left running the main firmware. The command exits non-zero if
 any check fails.
 
-Never loop the power board's speaker output into an input. It is bridged and
+Never loop the speaker output into an input. It is bridged and
 swings about 10 Vrms.
 
-**Without 5 V on J6** the test firmware stays silent and the suite stops with
-`+5V is low`. USB powers the Daisy but not the headphone amp (U2), whose inputs
+**Without 5 V on the board** the test firmware stays silent and the suite stops with
+`+5V is low`. USB powers the Daisy but not the headphone amp. On a rev 2 board its (U2's) inputs
 are then rated for only ±0.3 V, while full scale is about ±1.4 V. The board's
 resistors limit the current to about 0.07 mA, so damage is unlikely, but the
 MAX9722A datasheet gives no current that is safe. With 5 V present the test
@@ -86,12 +97,12 @@ windowing errors.
 | Linearity | 1 kHz stepped from −60 to 0 dBFS | Gain and THD+N at each level, plus where compression and clipping begin |
 | Sweep | 10 Hz–23 kHz log sweep | Frequency response and its −3 dB corners, **round-trip latency**, and polarity |
 | Continuity | 12 s tone with the CPU 80 % busy | Dropped or repeated blocks, which show up as bursts in the residual |
-| Board signals | `5V_SENSE` and `HP_DETECT` read for 1 s | The +5V level and its noise, and whether headphone detect is steady and agrees with the cable: in for J4, out for J5 |
+| Board signals | `5V_SENSE` and `HP_DETECT` read for 1 s | The +5V level and its noise, and whether headphone detect is steady and agrees with the cable: in for the headphone jack (J4, PHONES), out for the others |
 | Main firmware | Serial keys `0`–`5` | Average and peak callback time and overruns per amp, plus failures across 30 model switches |
 
 The limits are in `hwtest/limits.json`. They are provisional, because the
 project spec sets no audio numbers. Set them from the first boards measured.
-Into J2 the signal arrives about 26 dB lower than from J5 to J1, so the SNR,
+Into the AUX jack the signal arrives about 26 dB lower than from J5 to J1, so the SNR,
 dynamic range and THD+N limits are looser there (`into_aux`).
 
 ## Results

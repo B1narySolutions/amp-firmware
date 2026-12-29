@@ -23,6 +23,7 @@ struct Handlers {
     void (*set_master_gain)(float gain);
     // Gets a linear gain in [0, 1].
     void (*set_aux_gain)(float gain);
+    void (*reset_speaker)();
     fx::Rig *rig;
 };
 
@@ -43,6 +44,7 @@ struct Status {
     uint32_t uploaded_hash = 0;
     // 0 without a battery.
     float battery_volts = 0.0f;
+    bool speaker_fault = false;
 };
 
 void Init(const Handlers &handlers);

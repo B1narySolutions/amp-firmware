@@ -12,6 +12,10 @@ struct BoardState {
     float supply_volts = 0.0f;
     // Smoothed; 0 without a battery.
     float battery_volts = 0.0f;
+    // The speaker's full-scale level, a gain in [0, 1].
+    float speaker_level = 0.0f;
+    bool speaker_fault = false;
+    bool headphone_amp_failed = false;
 };
 
 // Needs seed.Init() first, which sets up the SDRAM. Leaves the speaker muted.
@@ -39,6 +43,11 @@ void SetMasterGain(float gain);
 float MasterGain();
 // A linear gain in [0, 1].
 void SetAuxGain(float gain);
+
+// Call on every pass of the main loop.
+void PollBoard();
+// Turns the speaker amp back on after a fault. Does nothing without one.
+void ResetSpeaker();
 
 fx::Rig &Effects();
 
