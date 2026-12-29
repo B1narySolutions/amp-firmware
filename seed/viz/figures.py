@@ -364,7 +364,7 @@ def label_line_end(axis, x, y, text, offset=0):
 
 
 def frequency_response_figure(amps):
-    figure = slide("Small-signal frequency response", "−50 dBFS log sweep, 1/6-octave smoothing, normalized at 1 kHz. Cabinet EQ off; the Princeton capture includes its mic'd speaker.", legend=amp_legend(amps))
+    figure = slide("Small-signal frequency response", "−50 dBFS log sweep, 1/6-octave smoothing, normalized at 1 kHz. Cabinet EQ off; the Princeton and Randall include their speakers.", legend=amp_legend(amps))
     axis = figure.subplots()
     figure.subplots_adjust(**{**CONTENT, "right": 0.84})
 
@@ -388,10 +388,10 @@ def drive_figure(amps):
     axis = figure.subplots()
     figure.subplots_adjust(**{**CONTENT, "right": 0.84})
 
-    # The Twin and AC30 end within a dB of each other, so their end labels
-    # sit above and below.
-    label_offsets = [-2, 14, 0, 0]
-    for amp, offset in zip(amps, label_offsets):
+    # The Randall, Twin and AC30 end within 3 dB of each other, so their end
+    # labels are spread apart.
+    label_offsets = [3, 17, 0, 0, -6]
+    for amp, offset in zip(amps, label_offsets, strict=True):
         out = []
         for level in levels:
             output = render("engine", amp["id"], sine(220, 10 ** (level / 20), 0.5))[FS // 4:]
@@ -437,7 +437,7 @@ def waveform_figure(amps):
 
 def harmonics_figure(amps, level=-20, count=9):
     frequency = 220
-    width = 0.24
+    width = 0.8 / len(amps)
     orders = np.arange(2, count + 1)
 
     relative, legend = [], []
@@ -445,14 +445,14 @@ def harmonics_figure(amps, level=-20, count=9):
         levels = harmonic_levels(render("engine", amp["id"], sine(frequency, 10 ** (level / 20), 1.5)), frequency, count)
         relative.append(db(levels[1:] / levels[0]))
         thd = 100 * np.sqrt(np.sum(levels[1:] ** 2)) / levels[0]
-        legend.append(matplotlib.patches.Patch(color=amp["color"], label=f"{amp['name']}  ·  THD {thd:.0f}%"))
+        legend.append(matplotlib.patches.Patch(color=amp["color"], label=f"{amp['name']} {thd:.0f}%"))
 
-    figure = slide(minus(f"Harmonic distortion at {level} dBFS"), f"{frequency} Hz sine. Harmonics 2–{count} relative to the fundamental.", legend=legend)
+    figure = slide(minus(f"Harmonic distortion at {level} dBFS"), f"{frequency} Hz sine. Harmonics 2–{count} relative to the fundamental; total harmonic distortion beside each name.", legend=legend)
     axis = figure.subplots()
     figure.subplots_adjust(**CONTENT)
 
     for index, (amp, values) in enumerate(zip(amps, relative)):
-        axis.bar(orders + (index - 1) * (width + 0.02), values + 80, bottom=-80, width=width, color=amp["color"])
+        axis.bar(orders + (index - (len(amps) - 1) / 2) * width, values + 80, bottom=-80, width=0.9 * width, color=amp["color"])
 
     axis.set_xticks(orders, [f"H{n}" for n in orders])
     axis.set_yticks(range(-80, 1, 20), [minus(v) for v in range(-80, 1, 20)])

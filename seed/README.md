@@ -6,9 +6,8 @@ Fender '65 Princeton Reverb (edge of breakup, SM57), and Randall Satan 50
 (Ola Englund's, mic'd center).
 
 This firmware is one part of a capstone project, a portable touchscreen practice
-guitar amp. The hardware it runs on is the carrier board in
-[seed3-carrier-board](https://github.com/B1narySolutions/seed3-carrier-board).
-Each repository keeps its own documentation alongside the work.
+guitar amp. The boards it runs on are in
+[amp-hardware](https://github.com/B1narySolutions/amp-hardware).
 
 ## Setup
 
@@ -93,7 +92,10 @@ change and fades back in.
 
 This firmware is for the **rev 2 audio board** (`legacy/audio-board/rev2` in
 amp-hardware). The last firmware for rev 1, with its volume and tone knobs, is
-the tag `audio-board-rev1`. On rev 2 it also:
+the tag `audio-board-rev1`. The combined audio and power board that comes next
+("rev 3", `amp-board/` in amp-hardware) needs firmware changes that aren't
+written yet: a headphone amp set over I2C, a speaker amp shutdown pin and a fault
+input. On rev 2 this firmware also:
 
 - **Plays only while +5V is up.** `5V_SENSE` must read above 2.35 V (+5V at
   4.7 V) for 10 ms before audio starts, and audio stops when it falls below 2.2 V.
@@ -187,19 +189,20 @@ difference is 121–124 dB below the output for every amp.
 
 ![Firmware engine vs. NAM Core: overlaid output and spectra](docs/images/accuracy.png)
 
-The difference stays at that level across the whole 190 s reamp signal.
+The difference stays at that level across the whole 190 s reamp signal. These two
+figures predate the Randall; `make test` compares all five amps with NAM Core.
 
 ![Output and difference level over time for each amp](docs/images/accuracy_over_time.png)
 
-### The four amps
+### The five amps
 
 Small-signal frequency response of each capture, without the cabinet EQ. The
-Princeton's steep roll-off above 6 kHz is its mic'd speaker.
+steep roll-off of the Princeton and Randall above 6 kHz is their mic'd speakers.
 
-![Small-signal frequency response of the four amps](docs/images/amp_frequency_response.png)
+![Small-signal frequency response of the five amps](docs/images/amp_frequency_response.png)
 
-Output level against input level. All four saturate well before full scale;
-the Twin capture is cranked and breaks up first.
+Output level against input level. All five saturate well before full scale.
+The high-gain Randall breaks up first, then the Twin, whose capture is cranked.
 
 ![Input vs. output level for a 220 Hz sine](docs/images/amp_gain_curve.png)
 
@@ -217,8 +220,8 @@ The cabinet EQ on its own, measured from the firmware filter's impulse response.
 
 ![Cabinet EQ response with each stage marked](docs/images/cab_response.png)
 
-Each amp's small-signal response with and without it (the Princeton, which
-never uses it, is left out of these figures). The cabinet keeps each
+Each amp's small-signal response with and without it (the Princeton and
+Randall, which start with it off, are left out of these figures). The cabinet keeps each
 amp's voicing through the mids and removes what a speaker could not reproduce.
 
 ![Amp-only and amp-plus-cabinet frequency response](docs/images/cab_amp_response.png)

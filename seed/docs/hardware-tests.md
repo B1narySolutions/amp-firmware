@@ -106,6 +106,9 @@ Each run's folder holds:
   in Audacity. Git ignores their folder; keep the reports in the repository
   and the captures elsewhere.
 
+`hwtest/results/2026-11-17_rev1-board1/report.md` has the rev 1 board's results. No
+rev 2 run is recorded yet.
+
 ## How it works
 
 The test firmware turns the Seed3 into a two-channel audio interface that the
