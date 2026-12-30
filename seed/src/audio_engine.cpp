@@ -2,7 +2,9 @@
 #include "audio/aux_input.h"
 #include "audio/nam_audio.h"
 #include "board/battery_sense.h"
+#include "board/board_io.h"
 #include "board/debounce.h"
+#include "board/headphone_amp.h"
 #include "board/output_stage.h"
 #include "board/rev2.h"
 #include "board/supply_gate.h"
@@ -53,6 +55,7 @@ static OutputStage output_stage;
 static std::atomic<bool> supply_good{false};
 static std::atomic<bool> headphones_in{true};
 static std::atomic<float> battery_volts{0.0f};
+static std::atomic<float> speaker_level{0.0f};
 static std::atomic<bool> watchdog_running{false};
 static std::atomic<bool> pause_requested{false};
 static std::atomic<bool> processing_paused{false};
@@ -61,7 +64,8 @@ static_assert(std::atomic<bool>::is_always_lock_free, "Audio atomics must be loc
 enum AdcChannel : uint8_t { kSupplyChannel, kBatteryChannel, kAdcChannelCount };
 static uint32_t ticks_per_us = 1;
 
-static void ApplyMasterAndMeasure(const float *in, float *out, size_t frame_count) {
+// Returns the gain it ended on.
+static float ApplyMasterAndMeasure(const float *in, float *out, size_t frame_count) {
     static float master_gain = 1.0f;
     const float target = touchscreen_link::TunerMuted() ? 0.0f : master_target.load(std::memory_order_relaxed);
     const float step = (target - master_gain) / static_cast<float>(frame_count);
@@ -75,6 +79,7 @@ static void ApplyMasterAndMeasure(const float *in, float *out, size_t frame_coun
     }
     master_gain = target;
     touchscreen_link::RecordPeaks(in_max, out_max);
+    return target;
 }
 
 // AUX is mixed in last, so backing tracks bypass the amp and effects.
@@ -104,7 +109,10 @@ static void AudioCallback(daisy::AudioHandle::InputBuffer input_channels, daisy:
     supply_good.store(powered, std::memory_order_relaxed);
     headphones_in.store(headphones, std::memory_order_relaxed);
     battery_sense.Update(seed->adc.GetFloat(kBatteryChannel) * rev2::kAdcReferenceVolts);
-    battery_volts.store(battery_sense.SenseVolts() * rev2::kBatteryPerSense, std::memory_order_relaxed);
+    const float battery = battery_sense.SenseVolts() * rev2::kBatteryPerSense;
+    battery_volts.store(battery, std::memory_order_relaxed);
+    const board_io::Outputs outputs = board_io::Update(powered, battery);
+    speaker_level.store(outputs.speaker_gain, std::memory_order_relaxed);
 
     const bool pause = pause_requested.load(std::memory_order_acquire);
     const bool paused = pause && output_stage.Silent();
@@ -116,9 +124,17 @@ static void AudioCallback(daisy::AudioHandle::InputBuffer input_channels, daisy:
         std::fill(output_channels[0], output_channels[0] + frame_count, 0.0f);
     else
         ProcessChain(input_channels[0], input_channels[1], output_channels[0], output_channels[1], n);
-    ApplyMasterAndMeasure(input_channels[0], output_channels[0], frame_count);
+    const float volume = ApplyMasterAndMeasure(input_channels[0], output_channels[0], frame_count);
 
-    output_stage.Process(output_channels[0], output_channels[0], output_channels[1], frame_count, powered, headphones, !pause);
+    OutputStage::Controls controls;
+    controls.powered = powered;
+    controls.speaker_on = !headphones && outputs.speaker_ready;
+    controls.line_on = outputs.line_gain > 0.0f && (headphones || outputs.speaker_faulted);
+    controls.play = !pause;
+    controls.speaker_gain = outputs.speaker_gain;
+    controls.line_gain = outputs.line_gain;
+    controls.headphone_makeup = HeadphoneMakeup(outputs.headphone_gain, volume);
+    output_stage.Process(output_channels[0], output_channels[0], output_channels[1], frame_count, controls);
     speaker_pin.Write(output_stage.SpeakerEnabled());
 
     const uint32_t elapsed_ticks = daisy::System::GetTick() - start_tick;
@@ -132,6 +148,7 @@ void Init(daisy::DaisySeed &daisy_seed) {
     speaker_pin.Init(rev2::kSpeakerEnable, daisy::GPIO::Mode::OUTPUT);
     speaker_pin.Write(false);
     headphone_pin.Init(rev2::kHeadphoneDetect, daisy::GPIO::Mode::INPUT, daisy::GPIO::Pull::PULLUP);
+    board_io::Init();
 
     static_assert(NamAudio::kSampleRate == 48000.0, "The codec is set to 48 kHz below");
     seed->SetAudioSampleRate(daisy::SaiHandle::Config::SampleRate::SAI_48KHZ);
@@ -210,6 +227,9 @@ void SetMasterGain(float gain) { master_target.store(gain, std::memory_order_rel
 float MasterGain() { return master_target.load(std::memory_order_relaxed); }
 void SetAuxGain(float gain) { aux_target.store(gain, std::memory_order_relaxed); }
 
+void PollBoard() { board_io::Poll(MasterGain()); }
+void ResetSpeaker() { board_io::ResetSpeaker(); }
+
 fx::Rig &Effects() { return rig; }
 
 BoardState ReadBoard() {
@@ -218,6 +238,9 @@ BoardState ReadBoard() {
     board.headphones_in = headphones_in.load(std::memory_order_relaxed);
     board.supply_volts = seed->adc.GetFloat(kSupplyChannel) * rev2::kAdcReferenceVolts * rev2::kSupplyPerSense;
     board.battery_volts = battery_volts.load(std::memory_order_relaxed);
+    board.speaker_level = speaker_level.load(std::memory_order_relaxed);
+    board.speaker_fault = board_io::SpeakerFault();
+    board.headphone_amp_failed = board_io::HeadphoneAmpFailed();
     return board;
 }
 }

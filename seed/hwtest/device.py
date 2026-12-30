@@ -115,24 +115,28 @@ class SerialDevice:
 class SimulatedDevice:
     """test_hwtest.py checks that the suite measures these imperfections back."""
 
-    # Calculated from the rev 2 schematic, with a 1 Vrms Daisy output and 3.9 Vpp at J1 as full scale.
-    LOOP_GAIN_DB = {"J5 to J1": -2.9, "J4 to J1": -7.2, "J4 to J2": -29.2}
+    # Calculated from the schematics, with a 1 Vrms Daisy output. By (output, input), as in suite.py.
+    LOOP_GAIN_DB = {
+        "rev2": {(1, 0): -2.9, (0, 0): -7.2, (0, 1): -29.2},
+        "combined": {(1, 0): -3.0, (0, 0): -3.0, (0, 1): -25.0},
+    }
 
-    def __init__(self, loop="J5 to J1", dropout_at=None, seed=1, powered=True):
+    def __init__(self, loop=(1, 0), dropout_at=None, seed=1, powered=True, board="rev2"):
         self.loop = loop
+        self.board = board
         self.powered = powered
         self.dropout_at = dropout_at
         self.rng = np.random.default_rng(seed)
         self.load = 0
         self.latency = 107
-        self.gain_db = self.LOOP_GAIN_DB.get(loop, 0.0)
+        self.gain_db = self.LOOP_GAIN_DB[board].get(loop, 0.0)
         self.noise_dbfs = -100.0
         self.hum_dbfs = -110.0
         self.crosstalk_db = -80.0
         self.port = "simulated"
 
     def identify(self):
-        return {"proto": PROTOCOL, "board": "simulated", "sr": "48000", "block": "48", "maxframes": "960000", "sdram": "ok", "supply_mv": "4950" if self.powered else "0"}
+        return {"proto": PROTOCOL, "audio_board": self.board, "board": "simulated", "sr": "48000", "block": "48", "maxframes": "960000", "sdram": "ok", "supply_mv": "4950" if self.powered else "0"}
 
     def set_load(self, percent):
         self.load = int(percent)
@@ -155,18 +159,19 @@ class SimulatedDevice:
 
     def play_record(self, stimulus):
         if not self.powered:
-            raise DeviceError("ERR +5V is low (0 mV), so the outputs are silent: power the board through J6")
+            raise DeviceError("ERR +5V is low (0 mV), so the outputs are silent: power the board")
         stimulus = np.asarray(stimulus, dtype=np.float64)
         n = len(stimulus)
         out = np.zeros((n, 2))
         if self.loop:
-            played, other = (0, 1) if self.loop.startswith("J4") else (1, 0)
+            played, input_channel = self.loop
+            other = 1 - played
             mix = stimulus[:, played] + 10 ** (self.crosstalk_db / 20.0) * stimulus[:, other]
-            # The headphone amp inverts.
+            # Both boards' headphone amps invert.
             if played == 0:
                 mix = -mix
             delayed = np.concatenate([np.zeros(self.latency), mix])[:n]
-            out[:, 1 if self.loop.endswith("J2") else 0] = self._chain(delayed)
+            out[:, input_channel] = self._chain(delayed)
 
         noise_rms = 10 ** ((self.noise_dbfs + (2.0 if self.load else 0.0)) / 20.0) / np.sqrt(2)
         t = np.arange(n) / analysis.FS
@@ -180,5 +185,5 @@ class SimulatedDevice:
 
     def record_sense(self, blocks):
         volts = (4.95 if self.powered else 0.0) + 0.002 * self.rng.standard_normal(blocks)
-        plugged = np.full(blocks, float(bool(self.loop) and self.loop.startswith("J4")))
+        plugged = np.full(blocks, float(bool(self.loop) and self.loop[0] == 0))
         return np.stack([volts, plugged], axis=1), {"callbacks": blocks, "max_us": 20, "overruns": 0, "load": self.load}

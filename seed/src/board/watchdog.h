@@ -3,9 +3,9 @@
 #include "stm32h7xx_hal.h"
 #include <cstdint>
 
-// The STM32's independent watchdog, the rev 2 board's output mute: a hung
+// The STM32's independent watchdog, the boards' output mute: a hung
 // Daisy can loop its last audio buffer at full level, so the watchdog resets
-// it, which stops the codec's clocks and lets R17 mute the speaker. Feed it
+// it, which stops the codec's clocks and lets a pull-down on SPK_EN mute the speaker. Feed it
 // only from the audio callback. Once started, only a reset stops it.
 namespace watchdog {
 // The LSI clock is about 32 kHz; divided by 4, 80 counts are 10 ms.

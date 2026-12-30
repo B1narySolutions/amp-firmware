@@ -11,6 +11,7 @@ struct Handlers {
     void (*select_amp)(uint32_t command);
     void (*toggle_cabinet)();
     void (*pause_processing)();
+    void (*reset_speaker)();
     // A linear gain in [0, 1].
     float (*master_gain)();
     void (*set_master_gain)(float gain);

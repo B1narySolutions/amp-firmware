@@ -96,6 +96,8 @@ int main(void) {
     n = slp_battery_pack(&bt, p, sizeof(p));
     show("BATTERY (seq 44): 11.42 V", SLP_BATTERY, 44, 0, p, n);
 
+    show("RESET_SPEAKER (seq 45): turn the speaker amp back on after a fault", SLP_RESET_SPEAKER, 45, 0, p, 0);
+
     slp_model_begin_t mb = { 1, 1871, 7484, 0x9C3A5E21, "My TONE3000 Amp" };
     n = slp_model_begin_pack(&mb, p, sizeof(p));
     show("MODEL_BEGIN (seq 50, ack requested): transfer 1, 1871 weights, 7484 bytes, CRC32 0x9C3A5E21",

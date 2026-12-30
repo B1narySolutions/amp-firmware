@@ -106,6 +106,12 @@ payload 9C 2C
 wire    00 04 01 23 2C 02 02 05 9C 2C 72 AB 00
 ```
 
+### RESET_SPEAKER (seq 45): turn the speaker amp back on after a fault
+```
+payload 
+wire    00 04 01 18 2D 01 01 03 0F 43 00
+```
+
 ### MODEL_BEGIN (seq 50, ack requested): transfer 1, 1871 weights, 7484 bytes, CRC32 0x9C3A5E21
 ```
 payload 01 4F 07 3C 1D 00 00 21 5E 3A 9C 4D 79 20 54 4F 4E 45 33 30 30 30 20 41 6D 70 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00

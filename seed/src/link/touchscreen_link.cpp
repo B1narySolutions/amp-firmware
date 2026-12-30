@@ -118,6 +118,8 @@ static void OnParam(void *, uint16_t id, int16_t value) {
 
 static void OnChain(void *, const uint8_t *fx, uint8_t len) { handlers.rig->SetChain(fx, len); }
 
+static void OnResetSpeaker(void *) { handlers.reset_speaker(); }
+
 void Init(const Handlers &link_handlers) {
     handlers = link_handlers;
     tuner_detector.SetSampleRate(kSeedAudioRate);
@@ -152,6 +154,7 @@ void Init(const Handlers &link_handlers) {
     cfg.on_param = OnParam;
     cfg.on_chain = OnChain;
     cfg.on_tuner = OnTuner;
+    cfg.on_reset_speaker = OnResetSpeaker;
     slp_rx_init(&link_rx, &cfg);
 }
 
@@ -234,7 +237,7 @@ void SendTelemetry(const Status &status) {
         st.builtin_id = status.bypass || status.uploaded ? 0 : static_cast<uint8_t>(status.amp);
         st.model_hash = status.uploaded && !status.bypass ? status.uploaded_hash : 0;
         st.flags = SLP_STATUS_AUDIO_RUNNING | (status.bypass ? SLP_STATUS_BYPASS : 0) | (!status.bypass && !status.model_ready ? SLP_STATUS_MODEL_FAILED : 0);
-        st.flags |= SLP_STATUS_HAS_TUNER;
+        st.flags |= SLP_STATUS_HAS_TUNER | (status.speaker_fault ? SLP_STATUS_SPEAKER_FAULT : 0);
         slp_rx_send_status(&link_rx, &st);
     }
     if (tuner_running && now_ms - last_tuner_ms >= kTunerPeriodMs) {

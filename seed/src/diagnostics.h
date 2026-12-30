@@ -20,6 +20,10 @@ struct StatusSnapshot {
     bool headphones_in = true;
     float supply_volts = 0.0f;
     float battery_volts = 0.0f;
+    // A gain in [0, 1].
+    float speaker_level = 0.0f;
+    bool speaker_fault = false;
+    bool headphone_amp_failed = false;
 };
 
 struct TimingSummary {

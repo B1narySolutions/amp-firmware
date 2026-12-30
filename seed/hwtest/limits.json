@@ -23,7 +23,7 @@
     {"name": "+5V, highest allowed", "path": "tests.supply.mean_v", "max": 5.25, "unit": "V"},
     {"name": "+5V reading, peak to peak", "path": "tests.supply.peak_to_peak_v", "max": 0.1, "unit": "V", "why": "The firmware starts audio at 4.7 V and stops it at 4.4 V, so noise must stay well under that 0.3 V"},
     {"name": "Headphone detect is steady", "path": "tests.headphone_detect.changes", "max": 0},
-    {"name": "Headphone detect matches the cable", "path": "tests.headphone_detect.matches_loop", "equals": true, "why": "A plug in J4 must read as headphones in, and an empty J4 must not"},
+    {"name": "Headphone detect matches the cable", "path": "tests.headphone_detect.matches_loop", "equals": true, "why": "A plug in the headphone jack must read as headphones in, and an empty jack must not"},
     {"name": "Main firmware: every amp loads", "path": "firmware.load_failures", "max": 0},
     {"name": "Main firmware: worst callback", "path": "firmware.max_peak_us", "max": 950, "unit": "us", "why": "The budget is 1000 us per 48-sample block"},
     {"name": "Main firmware: overruns", "path": "firmware.total_overruns", "max": 0},

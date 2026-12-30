@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 
 class OutputFade {
   public:
@@ -23,39 +24,88 @@ class OutputFade {
     float gain_ = 0.0f;
 };
 
-// The rules are in the rev 2 board's DESIGN.md, "Firmware requirements".
+// The rules are in the boards' DESIGN.md, "Firmware requirements".
 class OutputStage {
   public:
-    // The speaker amp clips on the battery above about 5 dB below full scale.
-    static constexpr float kSpeakerGain = 0.5623413f;
+    // SPK_EN takes about 6 ms to mute the speaker amp (calculated). The send stays silent for longer,
+    // then may play louder than the speaker's limit.
+    static constexpr uint32_t kMuteBlocks = 20;
 
-    // powered is the supply gate's answer. The input may be either output's buffer.
-    void Process(const float *input, float *headphones, float *speaker, std::size_t frame_count, bool powered, bool headphones_in, bool play) noexcept {
-        // The amp is muted only once its signal has faded, and unmuted before it fades in.
+    // The codec is still playing blocks it already has when a fade reaches 0.
+    static constexpr uint32_t kDrainBlocks = 5;
+
+    struct Controls {
+        // The supply gate's answer.
+        bool powered;
+        // No headphones, and a speaker amp that is ready.
+        bool speaker_on;
+        // Without speaker_on, whether the speaker send plays for a line output that shares it.
+        bool line_on;
+        bool play;
+        float speaker_gain;
+        float line_gain;
+        // See HeadphoneMakeup.
+        float headphone_makeup;
+    };
+
+    // The input may be either output's buffer.
+    void Process(const float *input, float *headphones, float *speaker, std::size_t frame_count, const Controls &controls) noexcept {
+        const bool powered = controls.powered;
         if (!powered) {
             fade_.Mute();
-            speaker_fade_.Mute();
-            speaker_enabled_ = false;
-        } else if (!headphones_in) {
-            speaker_enabled_ = true;
-        } else if (speaker_fade_.Silent()) {
-            speaker_enabled_ = false;
+            send_fade_.Mute();
+            SetRoute(Route::None);
         }
+        const bool send_plays = powered && UpdateRoute(controls);
+        const float send_gain = route_ == Route::Speaker ? controls.speaker_gain : controls.line_gain;
 
+        const float makeup_step = (controls.headphone_makeup - headphone_makeup_) / static_cast<float>(frame_count);
         for (std::size_t i = 0; i < frame_count; ++i) {
-            const float sample = std::isfinite(input[i]) ? std::clamp(input[i], -1.0f, 1.0f) : 0.0f;
-            const float level = sample * fade_.Next(powered && play);
-            headphones[i] = level;
-            speaker[i] = level * speaker_fade_.Next(powered && !headphones_in) * kSpeakerGain;
+            const float sample = std::isfinite(input[i]) ? input[i] : 0.0f;
+            const float fade = fade_.Next(powered && controls.play);
+            headphone_makeup_ += makeup_step;
+            headphones[i] = std::clamp(sample * headphone_makeup_, -1.0f, 1.0f) * fade;
+            speaker[i] = std::clamp(sample, -1.0f, 1.0f) * fade * send_fade_.Next(send_plays) * send_gain;
         }
+        headphone_makeup_ = controls.headphone_makeup;
     }
 
-    bool SpeakerEnabled() const noexcept { return speaker_enabled_; }
+    bool SpeakerEnabled() const noexcept { return route_ == Route::Speaker; }
 
     bool Silent() const noexcept { return fade_.Silent(); }
 
   private:
+    // What the speaker send is playing for. It sets both SPK_EN and the level, so it only changes
+    // while the send is silent.
+    enum class Route : uint8_t { None, Speaker, Line };
+
+    void SetRoute(Route route) noexcept {
+        route_ = route;
+        silent_blocks_ = 0;
+        wait_blocks_ = route == Route::Line ? kMuteBlocks : 0;
+    }
+
+    // Returns whether the send plays in this block.
+    bool UpdateRoute(const Controls &controls) noexcept {
+        const Route wanted = controls.speaker_on ? Route::Speaker : controls.line_on ? Route::Line : Route::None;
+        if (wanted != route_) {
+            if (!send_fade_.Silent())
+                return false;
+            if (route_ == Route::Line && silent_blocks_++ < kDrainBlocks)
+                return false;
+            SetRoute(wanted);
+        }
+        if (wait_blocks_ > 0) {
+            --wait_blocks_;
+            return false;
+        }
+        return route_ != Route::None;
+    }
+
     OutputFade fade_;
-    OutputFade speaker_fade_;
-    bool speaker_enabled_ = false;
+    OutputFade send_fade_;
+    Route route_ = Route::None;
+    uint32_t silent_blocks_ = 0;
+    uint32_t wait_blocks_ = 0;
+    float headphone_makeup_ = 1.0f;
 };

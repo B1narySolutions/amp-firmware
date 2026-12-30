@@ -56,6 +56,7 @@ static void InitTouchscreenLink() {
     handlers.select_amp = [](uint32_t command) { amp_selection.Request(command); };
     handlers.set_master_gain = audio_engine::SetMasterGain;
     handlers.set_aux_gain = audio_engine::SetAuxGain;
+    handlers.reset_speaker = audio_engine::ResetSpeaker;
     handlers.rig = &audio_engine::Effects();
     touchscreen_link::Init(handlers);
 }
@@ -65,6 +66,7 @@ static void InitUsbConsole() {
     handlers.select_amp = [](uint32_t command) { amp_selection.Request(command); };
     handlers.toggle_cabinet = ToggleCabinet;
     handlers.pause_processing = audio_engine::Pause;
+    handlers.reset_speaker = audio_engine::ResetSpeaker;
     handlers.master_gain = audio_engine::MasterGain;
     handlers.set_master_gain = audio_engine::SetMasterGain;
     handlers.rig = &audio_engine::Effects();
@@ -84,6 +86,9 @@ static void ReportStatus() {
     snapshot.headphones_in = board.headphones_in;
     snapshot.supply_volts = board.supply_volts;
     snapshot.battery_volts = board.battery_volts;
+    snapshot.speaker_level = board.speaker_level;
+    snapshot.speaker_fault = board.speaker_fault;
+    snapshot.headphone_amp_failed = board.headphone_amp_failed;
     diagnostics::ReportIfDue(seed, snapshot);
 }
 
@@ -99,7 +104,9 @@ static void SendTelemetry() {
     status.amp = state.amp;
     status.uploaded = state.uploaded;
     status.uploaded_hash = state.uploaded_hash;
-    status.battery_volts = audio_engine::ReadBoard().battery_volts;
+    const audio_engine::BoardState board = audio_engine::ReadBoard();
+    status.battery_volts = board.battery_volts;
+    status.speaker_fault = board.speaker_fault;
     touchscreen_link::SendTelemetry(status);
 }
 
@@ -115,6 +122,7 @@ int main() {
 
     while (true) {
         usb_console::Poll();
+        audio_engine::PollBoard();
         ApplyAmpRequest();
         touchscreen_link::Poll();
         ApplyUploadedProfile();

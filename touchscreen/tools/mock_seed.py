@@ -16,7 +16,7 @@ What it does (firmware/main/seed_link_proto/seed_link_proto.h):
     each string of standard tuning brought up to pitch from 35 cents flat, in turn.
   * Fault injection: corrupt outgoing frames, drop received bytes, drop or delay ACKs, go silent,
     reboot with a new boot_id. Keys while running: r = reboot, c = corrupt next 20 frames,
-    d = toggle dropping ACKs, s = silent for 5 s, q = quit.
+    d = toggle dropping ACKs, s = silent for 5 s, f = speaker amp fault, q = quit.
 
     python tools/mock_seed.py --port COM7
     python tools/mock_seed.py --port COM7 --events logs/mock.jsonl --no-table   (for scripted tests)
@@ -80,6 +80,7 @@ class MockSeed:
         self.corrupt_left = 0
         self.drop_acks = self.args.drop_ack_rate >= 1.0
         self.silent_until = 0.0
+        self.speaker_fault = False
         self.log("boot", boot_id=f"{self.boot_id:08x}")
 
     def log(self, _ev, **kw):
@@ -172,6 +173,9 @@ class MockSeed:
             if m["on"] != self.tuner_on:
                 self.log("set_tuner", **m)
             self.tuner_on, self.tuner_mute, self.tuner_heard = m["on"], m["mute"], time.monotonic()
+        elif t == slp.RESET_SPEAKER:
+            self.speaker_fault = False
+            self.log("reset_speaker")
         elif t == slp.SELECT_MODEL:
             self.model = slp.unpack_select_model(f.payload)
             self.log("select_model", **self.model)
@@ -261,7 +265,7 @@ class MockSeed:
         m = self.model or dict(kind=slp.MODEL_BUILTIN, builtin_id=1, hash=0)
         failed = m["kind"] == slp.MODEL_UPLOADED and m["hash"] not in self.uploads
         flags = slp.STATUS_AUDIO_RUNNING | slp.STATUS_HAS_TUNER | (slp.STATUS_BYPASS if m["kind"] == slp.MODEL_BYPASS else 0) \
-            | (slp.STATUS_MODEL_FAILED if failed else 0)
+            | (slp.STATUS_MODEL_FAILED if failed else 0) | (slp.STATUS_SPEAKER_FAULT if self.speaker_fault else 0)
         # SIMULATED load: A2-Lite measures about 55 % on the real Seed (seed/docs/performance.md).
         avg = 553 + self.rnd.randrange(-5, 6) if m["kind"] != slp.MODEL_BYPASS else 3
         return slp.pack_status(avg, avg + 9, 0, m["kind"], m["builtin_id"], m["hash"], flags, self.applied_snapshot)
@@ -381,6 +385,8 @@ def main():
                 mock.corrupt_left = 20
             elif k == "d":
                 mock.drop_acks = not mock.drop_acks
+            elif k == "f":
+                mock.speaker_fault = True
             elif k == "s":
                 mock.silent_until = time.monotonic() + 5.0
                 mock.log("silent", seconds=5)

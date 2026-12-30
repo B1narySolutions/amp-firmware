@@ -1,7 +1,7 @@
 // Plays and records for the host suite in hwtest/, which does all the analysis.
 //
 // Protocol: newline-terminated text commands, one reply line each.
-//   id              HWTEST proto=2 ... (board, rates, limits, SDRAM check, +5V)
+//   id              HWTEST proto=2 ... (audio board, Daisy version, rates, limits, SDRAM check, +5V)
 //   put <frames>    then frames * 2 float32 (L, R interleaved, little-endian)
 //                   as raw bytes; replies OK put <frames> crc=<crc32>
 //   run <frames>    plays the first frames of the stimulus, records both inputs;
@@ -11,6 +11,7 @@
 // run and sense reply with a DATA line, the raw float32 recording and an END line. Errors reply ERR
 // <reason>. A 'B' byte reboots into the Daisy bootloader.
 #include "audio/audio_format.h"
+#include "board/board_io.h"
 #include "board/rev2.h"
 #include "board/supply_gate.h"
 #include "board/watchdog.h"
@@ -119,7 +120,9 @@ void AudioCallback(daisy::AudioHandle::InputBuffer in, daisy::AudioHandle::Outpu
         watchdog::Feed();
 
     const float sense_volts = SenseVolts();
-    const BoardReading board{supply_gate.Update(sense_volts), sense_volts * rev2::kSupplyPerSense, !headphone_pin.Read()};
+    const bool powered = supply_gate.Update(sense_volts);
+    board_io::Update(powered, 0.0f);
+    const BoardReading board{powered, sense_volts * rev2::kSupplyPerSense, !headphone_pin.Read()};
     capture.Process(in, out, frame_count, board);
 
     RunSyntheticLoad(start_tick);
@@ -274,7 +277,7 @@ static void SendCapture(const char *kind, uint32_t frame_count, uint32_t expecte
     const bool supply_lost = capture.Current() == Capture::State::SupplyLost;
     capture.Stop();
     if (supply_lost) {
-        Print("ERR +5V is low (%lu mV), so the outputs are silent: power the board through J6", static_cast<unsigned long>(SupplyMillivolts()));
+        Print("ERR +5V is low (%lu mV), so the outputs are silent: power the board, not only the Daisy's USB", static_cast<unsigned long>(SupplyMillivolts()));
         return;
     }
 
@@ -300,7 +303,7 @@ static void HandleCommand(const char *line, int32_t sdram_failure) {
     }
 
     if (strcmp(word, "id") == 0) {
-        Print("HWTEST proto=%lu board=%d sr=%lu block=%u maxframes=%lu sdram=%s sdram_fail_word=%ld sysclk_mhz=%lu supply_mv=%lu", static_cast<unsigned long>(kProtocolVersion), static_cast<int>(seed.CheckBoardVersion()), static_cast<unsigned long>(kSampleRate), static_cast<unsigned>(kBlockSize), static_cast<unsigned long>(kMaxFrames), sdram_failure < 0 ? "ok" : "FAIL", static_cast<long>(sdram_failure), static_cast<unsigned long>(daisy::System::GetSysClkFreq() / 1000000), static_cast<unsigned long>(SupplyMillivolts()));
+        Print("HWTEST proto=%lu audio_board=%s board=%d sr=%lu block=%u maxframes=%lu sdram=%s sdram_fail_word=%ld sysclk_mhz=%lu supply_mv=%lu", static_cast<unsigned long>(kProtocolVersion), board_io::kBoardName, static_cast<int>(seed.CheckBoardVersion()), static_cast<unsigned long>(kSampleRate), static_cast<unsigned>(kBlockSize), static_cast<unsigned long>(kMaxFrames), sdram_failure < 0 ? "ok" : "FAIL", static_cast<long>(sdram_failure), static_cast<unsigned long>(daisy::System::GetSysClkFreq() / 1000000), static_cast<unsigned long>(SupplyMillivolts()));
     } else if (strcmp(word, "load") == 0 && fields == 2) {
         load_percent.store(argument > kMaxLoadPercent ? kMaxLoadPercent : argument, std::memory_order_relaxed);
         Print("OK load %lu", static_cast<unsigned long>(load_percent.load()));
@@ -335,6 +338,7 @@ int main() {
     speaker_pin.Init(rev2::kSpeakerEnable, daisy::GPIO::Mode::OUTPUT);
     speaker_pin.Write(false);
     headphone_pin.Init(rev2::kHeadphoneDetect, daisy::GPIO::Mode::INPUT, daisy::GPIO::Pull::PULLUP);
+    board_io::Init();
 
     // As in audio_engine.cpp: slow sampling for the 50k source, and a new reading every block.
     daisy::AdcChannelConfig supply;
@@ -360,6 +364,8 @@ int main() {
     uint32_t last_blink_ms = 0;
     bool led_on = false;
     while (true) {
+        board_io::Poll(1.0f);
+
         if (bootloader_requested.load(std::memory_order_relaxed)) {
             // Audio keeps running, silent, because stopping it would let the
             // watchdog reset back into this firmware first.

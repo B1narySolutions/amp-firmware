@@ -51,6 +51,7 @@ enum { UP_IDLE, UP_BEGIN, UP_CHUNKS, UP_COMMIT };
 #define TASK_CORE             0
 #define EVT_RIG_CHANGED       (UART_EVENT_MAX + 1)  // posted into the UART event queue by rig_state
 #define EVT_PING              (UART_EVENT_MAX + 2)
+#define EVT_RESET_SPEAKER     (UART_EVENT_MAX + 3)
 #define TUNER_REPEAT_US       (SLP_TUNER_REPEAT_MS * 1000)
 #define TUNER_FRESH_US        300000   // readings come at 20 Hz
 
@@ -668,6 +669,9 @@ static void on_uart_event(const uart_event_t *ev) {
             send_frame(SLP_PING, b, slp_ping_pack(&p, b, sizeof(b)), 0);
         }
         break;
+    case EVT_RESET_SPEAKER:
+        if (L->peer_heard) send_frame(SLP_RESET_SPEAKER, NULL, 0, 0);
+        break;
     default:
         break; // UART_DATA and EVT_RIG_CHANGED: handled by the loop after every wake-up
     }
@@ -795,13 +799,16 @@ void seed_link_get_stats(seed_link_stats_t *out) {
     portEXIT_CRITICAL(&s_mux);
 }
 
-bool seed_link_ping(void) {
+static bool queue_request(int event) {
     seed_link_stats_t s;
     seed_link_get_stats(&s);
     if (!s.connected || !s_events) return false;
-    uart_event_t ev = { .type = (uart_event_type_t)EVT_PING };
+    uart_event_t ev = { .type = (uart_event_type_t)event };
     return xQueueSend(s_events, &ev, 0) == pdTRUE;
 }
+
+bool seed_link_ping(void) { return queue_request(EVT_PING); }
+bool seed_link_reset_speaker(void) { return queue_request(EVT_RESET_SPEAKER); }
 
 void seed_link_reset_counters(void) {
     if (!L) return;

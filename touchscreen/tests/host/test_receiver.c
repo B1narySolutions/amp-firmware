@@ -46,6 +46,9 @@ static int s_tuner_calls;
 static bool s_tuner_on, s_tuner_mute;
 static void on_tuner(void *c, bool on, bool mute) { (void)c; s_tuner_on = on; s_tuner_mute = mute; s_tuner_calls++; }
 
+static int s_speaker_resets;
+static void on_reset_speaker(void *c) { (void)c; s_speaker_resets++; }
+
 static int count_out(uint8_t type) { return s_type_count[type]; }
 static const slp_frame_t *last_out(uint8_t type) {
     static slp_frame_t none; // a zero-length frame: unpack fails, the CHECK reports it
@@ -92,6 +95,7 @@ void test_receiver(void) {
         .block_size = 48, .builtins = builtins, .builtin_count = 3, .model_buf = model_buf,
         .model_buf_size = sizeof(model_buf), .on_param = on_param, .on_fx = on_fx, .on_chain = on_chain,
         .on_master = on_master, .on_select_model = on_select, .on_link = on_link, .on_tuner = on_tuner,
+        .on_reset_speaker = on_reset_speaker,
     };
     static slp_receiver_t r; // ~1 KB of decoder buffers: not on the stack
     slp_decoder_init(&s_out_dec);
@@ -245,6 +249,11 @@ void test_receiver(void) {
     slp_tuner_t tn_out;
     CHECK(slp_tuner_unpack(last_out(SLP_TUNER)->payload, last_out(SLP_TUNER)->len, &tn_out) && tn_out.freq_mhz == 110000 &&
           tn_out.level_cdb == -1800 && tn_out.clarity == 95);
+
+    esp_frame(&r, SLP_RESET_SPEAKER, p, 0, 0);
+    CHECK_EQ(s_speaker_resets, 1);
+    esp_frame(&r, SLP_RESET_SPEAKER, p, 1, 0);
+    CHECK_EQ(s_speaker_resets, 1);
 
     const slp_battery_t bat = { 11420 };
     slp_rx_send_battery(&r, &bat);

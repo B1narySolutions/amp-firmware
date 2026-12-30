@@ -109,6 +109,9 @@ static void handle(slp_receiver_t *r, const slp_frame_t *f) {
         return;
     }
 #endif
+    case SLP_RESET_SPEAKER: // no state_frame() either
+        if (f->len == 0 && r->cfg.on_reset_speaker) r->cfg.on_reset_speaker(ctx);
+        return;
     case SLP_SNAPSHOT_BEGIN: {
         slp_snapshot_t s;
         if (!slp_snapshot_unpack(f->payload, f->len, &s)) return;
