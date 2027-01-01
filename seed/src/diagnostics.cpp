@@ -1,6 +1,8 @@
 #include "diagnostics.h"
+#include "audio/audio_format.h"
 #include "models/a2_lite.h"
 #include "usb_console.h"
+#include "usb_log.h"
 #include <atomic>
 #include <cstdlib>
 #include <new>
@@ -23,7 +25,7 @@ bool reported_supply = false;
 bool reported_headphones = false;
 bool reported_speaker_fault = false;
 bool reported_headphone_failure = false;
-diagnostics::TimingSummary timing{};
+TimingStatus timing{};
 
 #ifdef A2_LITE_PROFILE
 uint32_t profile_blocks = 0;
@@ -48,52 +50,52 @@ void ReportProfile() {
 
     const uint32_t input = take(a2_lite::profile::input_cycles, input_mark);
     uint32_t total = input;
-    daisy::DaisySeed::PrintLine("=== A2-Lite cycles/block over %lu blocks (budget %lu cycles) ===", static_cast<unsigned long>(blocks), static_cast<unsigned long>(daisy::System::GetSysClkFreq() / 1000000 * diagnostics::kBlockBudgetUs));
-    daisy::DaisySeed::PrintLine("  input     %6lu", static_cast<unsigned long>(input));
+    usb_log::PrintLine("=== A2-Lite cycles/block over %lu blocks (budget %lu cycles) ===", static_cast<unsigned long>(blocks), static_cast<unsigned long>(daisy::System::GetSysClkFreq() / 1000000 * audio_format::kBlockBudgetUs));
+    usb_log::PrintLine("  input     %6lu", static_cast<unsigned long>(input));
 
     for (int i = 0; i < a2_lite::kLayers; ++i) {
         const uint32_t cycles = take(a2_lite::profile::layer_cycles[i], layer_marks[i]);
         total += cycles;
-        const uint32_t macs = static_cast<uint32_t>(a2_lite::kKernelSizes[i]) * a2_lite::kWeightsPerTap * NamAudio::kBlockSize;
+        const uint32_t macs = static_cast<uint32_t>(a2_lite::kKernelSizes[i]) * a2_lite::kWeightsPerTap * audio_format::kBlockSize;
         const uint32_t cyc_per_mac_x100 = cycles * 100 / macs;
-        daisy::DaisySeed::PrintLine("  L%02d k%2d d%3d %6lu  %lu.%02lu cyc/MAC", i, a2_lite::kKernelSizes[i], a2_lite::kDilations[i], static_cast<unsigned long>(cycles), static_cast<unsigned long>(cyc_per_mac_x100 / 100), static_cast<unsigned long>(cyc_per_mac_x100 % 100));
+        usb_log::PrintLine("  L%02d k%2d d%3d %6lu  %lu.%02lu cyc/MAC", i, a2_lite::kKernelSizes[i], a2_lite::kDilations[i], static_cast<unsigned long>(cycles), static_cast<unsigned long>(cyc_per_mac_x100 / 100), static_cast<unsigned long>(cyc_per_mac_x100 % 100));
     }
 
     const uint32_t head = take(a2_lite::profile::head_cycles, head_mark);
     total += head;
-    daisy::DaisySeed::PrintLine("  head      %6lu", static_cast<unsigned long>(head));
-    daisy::DaisySeed::PrintLine("  total     %6lu", static_cast<unsigned long>(total));
+    usb_log::PrintLine("  head      %6lu", static_cast<unsigned long>(head));
+    usb_log::PrintLine("  total     %6lu", static_cast<unsigned long>(total));
 }
 #endif
 
-void ReportAmps(const diagnostics::StatusSnapshot &snapshot) {
-    if (snapshot.speaker_fault != reported_speaker_fault)
-        daisy::DaisySeed::PrintLine(snapshot.speaker_fault ? ">>> SPEAKER FAULT: the speaker amp shut itself off. Check the speaker wires, then F turns it back on" : ">>> speaker fault cleared");
-    reported_speaker_fault = snapshot.speaker_fault;
+void ReportAmps(const Status &status) {
+    if (status.board.speaker_fault != reported_speaker_fault)
+        usb_log::PrintLine(status.board.speaker_fault ? ">>> SPEAKER FAULT: the speaker amp shut itself off. Check the speaker wires, then F turns it back on" : ">>> speaker fault cleared");
+    reported_speaker_fault = status.board.speaker_fault;
 
-    if (snapshot.headphone_amp_failed != reported_headphone_failure)
-        daisy::DaisySeed::PrintLine(snapshot.headphone_amp_failed ? "ERROR: the headphone amp doesn't answer on I2C, so the headphones are silent" : ">>> headphone amp answers again");
-    reported_headphone_failure = snapshot.headphone_amp_failed;
+    if (status.board.headphone_amp_failed != reported_headphone_failure)
+        usb_log::PrintLine(status.board.headphone_amp_failed ? "ERROR: the headphone amp doesn't answer on I2C, so the headphones are silent" : ">>> headphone amp answers again");
+    reported_headphone_failure = status.board.headphone_amp_failed;
 }
 
-void ReportBoard(const diagnostics::StatusSnapshot &snapshot) {
-    const bool supply_changed = !board_reported || snapshot.supply_good != reported_supply;
-    const bool headphones_changed = snapshot.headphones_in != reported_headphones;
+void ReportBoard(const Status &status) {
+    const bool supply_changed = !board_reported || status.board.supply_good != reported_supply;
+    const bool headphones_changed = status.board.headphones_in != reported_headphones;
 
     board_reported = true;
-    reported_supply = snapshot.supply_good;
-    reported_headphones = snapshot.headphones_in;
+    reported_supply = status.board.supply_good;
+    reported_headphones = status.board.headphones_in;
 
-    const auto millivolts = static_cast<unsigned long>(snapshot.supply_volts * 1000.0f + 0.5f);
-    if (!snapshot.supply_good) {
-        daisy::DaisySeed::PrintLine(">>> +5V LOW (%lu mV): headphone and speaker outputs muted", millivolts);
+    const auto millivolts = static_cast<unsigned long>(status.board.supply_volts * 1000.0f + 0.5f);
+    if (!status.board.supply_good) {
+        usb_log::PrintLine(">>> +5V LOW (%lu mV): headphone and speaker outputs muted", millivolts);
         return;
     }
 
     if (supply_changed)
-        daisy::DaisySeed::PrintLine(">>> +5V good (%lu mV)", millivolts);
+        usb_log::PrintLine(">>> +5V good (%lu mV)", millivolts);
     if (supply_changed || headphones_changed)
-        daisy::DaisySeed::PrintLine(snapshot.headphones_in ? ">>> headphones plugged in: speaker output muted" : ">>> no headphones plugged in: speaker output on");
+        usb_log::PrintLine(status.board.headphones_in ? ">>> headphones plugged in: speaker output muted" : ">>> no headphones plugged in: speaker output on");
 }
 }
 
@@ -128,16 +130,16 @@ void LeaveAudioCallback(uint32_t elapsed_us) noexcept {
     }
 
     total_callback_us.fetch_add(elapsed_us, std::memory_order_relaxed);
-    if (elapsed_us >= kBlockBudgetUs)
+    if (elapsed_us >= audio_format::kBlockBudgetUs)
         overruns.fetch_add(1, std::memory_order_relaxed);
     audio_callbacks.fetch_add(1, std::memory_order_relaxed);
 }
 
 bool AudioCallbackRunning() { return audio_callbacks.load(std::memory_order_relaxed) != 0; }
 
-TimingSummary Timing() { return timing; }
+TimingStatus Timing() { return timing; }
 
-void ReportIfDue(daisy::DaisySeed &seed, const StatusSnapshot &snapshot) {
+void ReportIfDue(daisy::DaisySeed &seed, const Status &status) {
     const uint32_t now_ms = daisy::System::GetNow();
     if (now_ms - last_report_ms < 1000)
         return;
@@ -147,7 +149,7 @@ void ReportIfDue(daisy::DaisySeed &seed, const StatusSnapshot &snapshot) {
     seed.SetLed(led_on);
     if (report_count++ % 20 == 0) {
         usb_console::PrintHeader();
-        daisy::DaisySeed::PrintLine("--- battery: %lu mV | speaker level: at most %lu%% of full scale", static_cast<unsigned long>(snapshot.battery_volts * 1000.0f + 0.5f), static_cast<unsigned long>(snapshot.speaker_level * 100.0f + 0.5f));
+        usb_log::PrintLine("--- battery: %lu mV | speaker level: at most %lu%% of full scale", static_cast<unsigned long>(status.board.battery_volts * 1000.0f + 0.5f), static_cast<unsigned long>(status.board.speaker_level * 100.0f + 0.5f));
     }
 
     const uint32_t callbacks = audio_callbacks.exchange(0);
@@ -156,25 +158,27 @@ void ReportIfDue(daisy::DaisySeed &seed, const StatusSnapshot &snapshot) {
     const uint32_t overrun_count = overruns.exchange(0);
 
     const uint32_t avg_us = callbacks ? total_us / callbacks : 0;
-    const uint32_t avg_pct = avg_us * 100 / kBlockBudgetUs;
-    const uint32_t peak_pct = max_us * 100 / kBlockBudgetUs;
-    const int32_t headroom_us = static_cast<int32_t>(kBlockBudgetUs) - static_cast<int32_t>(max_us);
-    const bool active = !snapshot.bypass && snapshot.model_ready;
-    timing.last_avg_us = avg_us;
-    timing.last_max_us = max_us;
+    const uint32_t avg_pct = avg_us * 100 / audio_format::kBlockBudgetUs;
+    const uint32_t peak_pct = max_us * 100 / audio_format::kBlockBudgetUs;
+    const int32_t headroom_us = static_cast<int32_t>(audio_format::kBlockBudgetUs) - static_cast<int32_t>(max_us);
+    const bool active = !status.selection.bypass && status.selection.model_ready;
+    timing.avg_us = avg_us;
+    timing.max_us = max_us;
     timing.total_overruns += overrun_count;
 
-    const char *mode = snapshot.bypass ? "bypass" : (snapshot.model_ready ? "active" : "failed");
-    const char *cabinet = !active ? "-" : snapshot.cabinet_enabled ? "on" : "off";
-    daisy::DaisySeed::PrintLine("[%-6s %-18s]  cab %-3s  avg %3lu%% (%4lu us)  peak %3lu%% (%4lu us)  headroom %5ld us  blocks %4lu  overruns %lu", mode, active ? (snapshot.uploaded ? "SD profile" : AmpName(snapshot.selected_amp)) : "-", cabinet, static_cast<unsigned long>(avg_pct), static_cast<unsigned long>(avg_us), static_cast<unsigned long>(peak_pct), static_cast<unsigned long>(max_us), static_cast<long>(headroom_us), static_cast<unsigned long>(callbacks), static_cast<unsigned long>(overrun_count));
+    const char *mode = status.selection.bypass ? "bypass" : (status.selection.model_ready ? "active" : "failed");
+    const char *cabinet = !active ? "-" : status.cabinet_enabled ? "on" : "off";
+    usb_log::PrintLine("[%-6s %-18s]  cab %-3s  avg %3lu%% (%4lu us)  peak %3lu%% (%4lu us)  headroom %5ld us  blocks %4lu  overruns %lu", mode, active ? (status.selection.uploaded ? "SD profile" : AmpName(status.selection.amp)) : "-", cabinet, static_cast<unsigned long>(avg_pct), static_cast<unsigned long>(avg_us), static_cast<unsigned long>(peak_pct), static_cast<unsigned long>(max_us), static_cast<long>(headroom_us), static_cast<unsigned long>(callbacks), static_cast<unsigned long>(overrun_count));
     if (overrun_count)
-        daisy::DaisySeed::PrintLine(">>> OVERRUN: %lu audio blocks took longer than %lu us", static_cast<unsigned long>(overrun_count), static_cast<unsigned long>(kBlockBudgetUs));
-    ReportBoard(snapshot);
-    ReportAmps(snapshot);
+        usb_log::PrintLine(">>> OVERRUN: %lu audio blocks took longer than %lu us", static_cast<unsigned long>(overrun_count), static_cast<unsigned long>(audio_format::kBlockBudgetUs));
+    if (!status.audio_running)
+        usb_log::PrintLine("ERROR: the audio callback isn't running, so there is no sound");
+    ReportBoard(status);
+    ReportAmps(status);
 
     // hwtest/firmware_check.py matches this message.
     if (const uint32_t allocations = callback_allocations.exchange(0))
-        daisy::DaisySeed::PrintLine("ERROR: %lu allocations in the audio callback", static_cast<unsigned long>(allocations));
+        usb_log::PrintLine("ERROR: %lu allocations in the audio callback", static_cast<unsigned long>(allocations));
 #ifdef A2_LITE_PROFILE
     profile_blocks += callbacks;
     if (report_count % 5 == 0)

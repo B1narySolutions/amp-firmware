@@ -3,21 +3,10 @@
 #include "daisy_seed.h"
 #include "effects.h"
 #include "models/amp_models.h"
+#include "status.h"
 
 // Owns the audio callback and all it uses. Call everything from the main loop.
 namespace audio_engine {
-struct BoardState {
-    bool supply_good = false;
-    bool headphones_in = true;
-    float supply_volts = 0.0f;
-    // Smoothed; 0 without a battery.
-    float battery_volts = 0.0f;
-    // The speaker's full-scale level, a gain in [0, 1].
-    float speaker_level = 0.0f;
-    bool speaker_fault = false;
-    bool headphone_amp_failed = false;
-};
-
 // Needs seed.Init() first, which sets up the SDRAM. Leaves the speaker muted.
 void Init(daisy::DaisySeed &seed);
 
@@ -51,5 +40,5 @@ void ResetSpeaker();
 
 fx::Rig &Effects();
 
-BoardState ReadBoard();
+BoardStatus ReadBoard();
 }

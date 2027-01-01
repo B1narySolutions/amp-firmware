@@ -1,91 +1,89 @@
 .DEFAULT_GOAL := test
 NAM_DIR = libs/NeuralAmpModelerCore
 include make/models.mk
-TEST_BIN = build/tests/nam_processor_test
-CAB_TEST_BIN = build/tests/cab_filter_test
-CONTROLS_TEST_BIN = build/tests/output_controls_test
-BOARD_TEST_BIN = build/tests/board_test
-CAPTURE_TEST_BIN = build/tests/capture_test
-SELECTION_TEST_BIN = build/tests/amp_selection_test
-SOURCES = tests/nam_processor_test.cpp src/audio/nam_processor.cpp
 include make/warnings.mk
-FLAGS = -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer $(WARNINGS)
-INCLUDES = -Isrc -Itests
 include tests/a2.mk
+FLAGS = -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer $(WARNINGS)
+SHARED = ../touchscreen
+INCLUDES = -Isrc -Itests -Ibuild/generated -I$(SHARED)/firmware/main/seed_link_proto -I$(SHARED)/seed-dsp -DSLP_RX_TUNER
+OBJ = build/tests/obj
+ENGINE_DIGESTS = tests/engine_digests.txt
+
+# To add a test, put its name in a list and its sources below. The compiler tracks the headers.
+TESTS = nam_processor_test cab_filter_test output_controls_test board_test capture_test amp_selection_test control_loop_test
+MODEL_TESTS = nam_audio_test engine_digest_test a2_test
+
+AUDIO_PATH_SOURCES = src/audio/nam_audio.cpp src/audio/cab_filter.cpp src/audio/output_controls.cpp src/models/amp_models.cpp src/models/a2_lite.cpp src/audio/nam_processor.cpp
+nam_processor_test_SOURCES = src/audio/nam_processor.cpp
+cab_filter_test_SOURCES = src/audio/cab_filter.cpp
+output_controls_test_SOURCES = src/audio/output_controls.cpp
+amp_selection_test_SOURCES = src/amp_selection.cpp
+LINK_DIR = $(SHARED)/firmware/main/seed_link_proto
+control_loop_test_SOURCES = src/main.cpp src/amp_selection.cpp src/usb_console.cpp src/diagnostics.cpp src/usb_log.cpp src/link/touchscreen_link.cpp $(LINK_DIR)/seed_link_proto.c $(LINK_DIR)/slp_receiver.c $(SHARED)/seed-dsp/effects.cpp $(SHARED)/seed-dsp/tuner.cpp
+nam_audio_test_SOURCES = $(AUDIO_PATH_SOURCES)
+engine_digest_test_SOURCES = $(AUDIO_PATH_SOURCES)
+a2_test_SOURCES = src/models/a2_lite.cpp src/models/amp_models.cpp src/audio/nam_processor.cpp
+
+nam_audio_test_ARGUMENTS = $(A2_REFERENCES)
+engine_digest_test_ARGUMENTS = $(ENGINE_DIGESTS)
+a2_test_ARGUMENTS = $(A2_REFERENCES)
 
 # Multiply-add fusion would make the bits depend on the compiler.
-DIGEST_TEST_BIN = build/tests/engine_digest_test
-ENGINE_DIGESTS = tests/engine_digests.txt
-AUDIO_PATH_SOURCES = src/audio/nam_audio.cpp src/audio/cab_filter.cpp src/audio/output_controls.cpp src/models/amp_models.cpp src/models/a2_lite.cpp src/audio/nam_processor.cpp
+engine_digest_test_OBJ = $(OBJ)-digest
+$(OBJ)-digest/%: FLAGS += -ffp-contract=off
+
+# The fake libDaisy, and names for what the linker script and startup code provide on the board.
+control_loop_test_OBJ = $(OBJ)-control-loop
+$(OBJ)-control-loop/%: INCLUDES += -Itests/fakes
+$(OBJ)-control-loop/src/main.cpp.o: INCLUDES += -Dmain=FirmwareMain -D_ssram1_bss=dma_bss -D_esram1_bss=dma_bss
+
+objects = $(patsubst %,$(or $($(1)_OBJ),$(OBJ))/%.o,$(patsubst $(SHARED)/%,touchscreen/%,tests/$(1).cpp $($(1)_SOURCES)))
+OBJECTS = $(sort $(foreach test,$(TESTS) $(MODEL_TESTS),$(call objects,$(test))))
+COMPILE = $(FLAGS) $(INCLUDES) -MMD -MP -c $< -o $@
+
+define OBJECT_RULES
+$(1)/%.cpp.o: %.cpp tests/Makefile
+	@mkdir -p $$(@D)
+	$$(CXX) -std=c++20 $$(COMPILE)
+$(1)/touchscreen/%.cpp.o: $(SHARED)/%.cpp tests/Makefile
+	@mkdir -p $$(@D)
+	$$(CXX) -std=c++20 $$(COMPILE)
+$(1)/touchscreen/%.c.o: $(SHARED)/%.c tests/Makefile
+	@mkdir -p $$(@D)
+	$$(CC) $$(COMPILE)
+$(1)/src/models/amp_models.cpp.o: | $(A2_HEADER)
+endef
+$(foreach dir,$(OBJ) $(OBJ)-digest $(OBJ)-control-loop,$(eval $(call OBJECT_RULES,$(dir))))
+
+define TEST_RULES
+build/tests/$(1): $(call objects,$(1))
+	$$(CXX) $$(FLAGS) $$^ -o $$@
+.PHONY: run-$(1)
+run-$(1): build/tests/$(1) $($(1)_ARGUMENTS)
+	./build/tests/$(1) $($(1)_ARGUMENTS)
+endef
+$(foreach test,$(TESTS) $(MODEL_TESTS),$(eval $(call TEST_RULES,$(test))))
 
 # The models are downloaded locally and never committed. Without them, run only the tests that do
 # not need them.
 MISSING_MODELS = $(filter-out $(wildcard $(A2_MODELS)),$(A2_MODELS))
 
-.PHONY: test
+.PHONY: test run-python-tests
 ifeq ($(MISSING_MODELS),)
-test: $(TEST_BIN) $(CAB_TEST_BIN) $(CONTROLS_TEST_BIN) $(BOARD_TEST_BIN) $(CAPTURE_TEST_BIN) $(SELECTION_TEST_BIN) build/tests/nam_audio_test $(DIGEST_TEST_BIN) test-a2
-	./$(TEST_BIN)
-	./$(CAB_TEST_BIN)
-	./$(CONTROLS_TEST_BIN)
-	./$(BOARD_TEST_BIN)
-	./$(CAPTURE_TEST_BIN)
-	./$(SELECTION_TEST_BIN)
-	./build/tests/nam_audio_test $(A2_REFERENCES)
-	./$(DIGEST_TEST_BIN) $(ENGINE_DIGESTS)
+test: $(addprefix run-,$(TESTS) $(MODEL_TESTS)) run-python-tests
 	python3 -B tests/test_convert_a2.py
-	python3 -B tests/test_check_patterns.py
-	python3 -B tests/test_shared_lists.py
 else
-test: $(TEST_BIN) $(CAB_TEST_BIN) $(CONTROLS_TEST_BIN) $(BOARD_TEST_BIN) $(CAPTURE_TEST_BIN) $(SELECTION_TEST_BIN)
-	./$(TEST_BIN)
-	./$(CAB_TEST_BIN)
-	./$(CONTROLS_TEST_BIN)
-	./$(BOARD_TEST_BIN)
-	./$(CAPTURE_TEST_BIN)
-	./$(SELECTION_TEST_BIN)
-	python3 -B tests/test_check_patterns.py
-	python3 -B tests/test_shared_lists.py
+test: $(addprefix run-,$(TESTS)) run-python-tests
 	@echo 'Skipped the A2-Lite, engine digest and converter tests; missing $(MISSING_MODELS).' >&2
 	@echo 'Run make download-models to enable them.' >&2
 endif
 
-$(TEST_BIN): $(SOURCES) src/audio/nam_processor.h src/models/amp_model.h tests/Makefile
-	@mkdir -p $(@D)
-	$(CXX) $(FLAGS) -Ibuild/generated $(INCLUDES) $(SOURCES) -o $@
-
-$(CAB_TEST_BIN): tests/cab_filter_test.cpp tests/audio_stimulus.h tests/allocation_guard.h src/audio/cab_filter.cpp src/audio/cab_filter.h src/audio/audio_format.h src/audio/constexpr_math.h tests/Makefile
-	@mkdir -p $(@D)
-	$(CXX) $(FLAGS) $(INCLUDES) tests/cab_filter_test.cpp src/audio/cab_filter.cpp -o $@
-
-$(CONTROLS_TEST_BIN): tests/output_controls_test.cpp tests/audio_stimulus.h tests/allocation_guard.h src/audio/output_controls.cpp src/audio/output_controls.h src/audio/audio_format.h src/audio/constexpr_math.h tests/Makefile
-	@mkdir -p $(@D)
-	$(CXX) $(FLAGS) $(INCLUDES) tests/output_controls_test.cpp src/audio/output_controls.cpp -o $@
-
-$(BOARD_TEST_BIN): tests/board_test.cpp tests/allocation_guard.h src/board/supply_gate.h src/board/debounce.h src/board/output_stage.h src/board/battery_sense.h src/board/headphone_amp.h src/board/speaker_amp.h src/board/speaker_level.h src/audio/constexpr_math.h src/audio/aux_input.h src/audio/audio_format.h tests/Makefile
-	@mkdir -p $(@D)
-	$(CXX) $(FLAGS) $(INCLUDES) tests/board_test.cpp -o $@
-
-$(CAPTURE_TEST_BIN): tests/capture_test.cpp tests/allocation_guard.h src/hwtest/capture.h src/board/supply_gate.h tests/Makefile
-	@mkdir -p $(@D)
-	$(CXX) $(FLAGS) $(INCLUDES) tests/capture_test.cpp -o $@
-
-$(SELECTION_TEST_BIN): tests/amp_selection_test.cpp src/amp_selection.cpp src/amp_selection.h src/models/amp_models.h src/models/amp_model.h tests/Makefile
-	@mkdir -p $(@D)
-	$(CXX) $(FLAGS) $(INCLUDES) tests/amp_selection_test.cpp src/amp_selection.cpp -o $@
-
-$(DIGEST_TEST_BIN): tests/engine_digest_test.cpp $(AUDIO_PATH_SOURCES) $(wildcard src/audio/*.h src/models/*.h) $(A2_HEADER) tests/Makefile
-	@mkdir -p $(@D)
-	$(CXX) $(FLAGS) -ffp-contract=off -Ibuild/generated $(INCLUDES) tests/engine_digest_test.cpp $(AUDIO_PATH_SOURCES) -o $@
+run-python-tests:
+	python3 -B tests/test_check_patterns.py
+	python3 -B tests/test_shared_lists.py
 
 .PHONY: update-engine-digests
-update-engine-digests: $(DIGEST_TEST_BIN)
-	./$(DIGEST_TEST_BIN) $(ENGINE_DIGESTS) --update
+update-engine-digests: build/tests/engine_digest_test
+	./build/tests/engine_digest_test $(ENGINE_DIGESTS) --update
 
-build/tests/nam_audio_test: tests/nam_audio_test.cpp tests/audio_stimulus.h tests/allocation_guard.h \
-  src/audio/nam_audio.cpp src/audio/nam_audio.h src/audio/cab_filter.cpp src/audio/cab_filter.h src/audio/audio_format.h src/audio/constexpr_math.h src/audio/output_controls.cpp src/audio/output_controls.h src/models/a2_lite.cpp src/models/a2_lite.h src/models/amp_model.h \
-  src/models/amp_models.cpp src/models/amp_models.h src/audio/nam_processor.cpp src/audio/nam_processor.h \
-  $(A2_HEADER) tests/Makefile
-	@mkdir -p $(@D)
-	$(CXX) $(FLAGS) -Ibuild/generated $(INCLUDES) tests/nam_audio_test.cpp \
-	  src/audio/nam_audio.cpp src/audio/cab_filter.cpp src/audio/output_controls.cpp src/models/amp_models.cpp src/models/a2_lite.cpp src/audio/nam_processor.cpp -o $@
+-include $(OBJECTS:.o=.d)

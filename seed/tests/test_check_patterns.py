@@ -24,6 +24,8 @@ class RuleTest(unittest.TestCase):
         self.assertTrue(hits("mem-copy", "std::fill(a, b, 0.0f);"))
         self.assertTrue(hits("noexcept", "void Process(float *x, int n);"))
         self.assertTrue(hits("stop-audio", "seed.StopAudio();"))
+        self.assertTrue(hits("usb-log", 'daisy::DaisySeed::PrintLine("x");'))
+        self.assertTrue(hits("usb-log", "seed.StartLog(false);"))
         self.assertTrue(hits("fast-math", "CPPFLAGS += -ffast-math", "#"))
 
     def test_comments_strings_and_lookalikes_do_not(self):
@@ -33,6 +35,7 @@ class RuleTest(unittest.TestCase):
         self.assertFalse(hits("mem-copy", "/* std::fill */ x = 1;"))
         self.assertFalse(hits("noexcept", "void Process(float *x, int n) noexcept override;"))
         self.assertFalse(hits("noexcept", "processor_.Process(in, out, n);"))
+        self.assertFalse(hits("usb-log", 'usb_log::PrintLine("x");'))
         self.assertFalse(hits("fast-math", "# never -ffast-math", "#"))
 
     def test_marker_needs_rule_and_reason(self):

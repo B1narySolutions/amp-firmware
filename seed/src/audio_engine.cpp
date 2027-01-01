@@ -232,8 +232,8 @@ void ResetSpeaker() { board_io::ResetSpeaker(); }
 
 fx::Rig &Effects() { return rig; }
 
-BoardState ReadBoard() {
-    BoardState board;
+BoardStatus ReadBoard() {
+    BoardStatus board;
     board.supply_good = supply_good.load(std::memory_order_relaxed);
     board.headphones_in = headphones_in.load(std::memory_order_relaxed);
     board.supply_volts = seed->adc.GetFloat(kSupplyChannel) * rev2::kAdcReferenceVolts * rev2::kSupplyPerSense;
