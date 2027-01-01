@@ -7,6 +7,8 @@ process each 48-sample block at 48 kHz. Run everything from `seed/`.
   done.
 - One host test: `make -f tests/Makefile build/tests/board_test && ./build/tests/board_test`. The
   A2-Lite comparison with upstream NAM: `make -f tests/Makefile test-a2`.
+- `tests/control_loop_test.cpp` runs the real `main.cpp`, link, console and diagnostics with the
+  hardware faked (`tests/fakes/`).
 - Without the downloaded models, `make test` skips the engine's tests and says so.
 
 ## Where things are
@@ -17,7 +19,7 @@ Headers say which thread may call what, where it matters.
 - `src/audio_engine.h`: the audio callback, pausing it to change the model, and the board's outputs.
 - `src/amp_selection.h`: which amp, uploaded profile or bypass runs, and when to load it.
 - `src/usb_console.h`: USB serial bench commands. `src/diagnostics.h`: callback timing, allocation
-  guard, and 1 Hz status / profile reporting.
+  guard, and 1 Hz status / profile reporting. `src/usb_log.h`: how either of them prints.
 - `src/link/`: the touchscreen's messages. `src/board/`: the boards. `rev2.h` has the pins both
   share, and `board_io.h` is what differs, chosen with `BOARD=rev2` (the default) or `BOARD=combined`.
 - `src/audio/nam_audio.h`: the amp's signal path. `src/models/a2_lite.h`: the engine, where the time

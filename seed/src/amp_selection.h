@@ -26,11 +26,13 @@ class AmpSelection {
     void LoadDefault();
 
     // Takes 0 for bypass, or an AmpId's value. Nothing loads until ApplyRequest.
-    void Request(uint32_t command) { requested_ = command; }
+    void Request(uint32_t command) { requested_ = {command, 0, nullptr}; }
+    // The weights must stay valid until ApplyRequest.
+    void RequestUpload(const float *weights, uint32_t hash) { requested_ = {kUploadedCommand, hash, weights}; }
 
-    // Both return whether they changed what runs. A failed load counts: see model_ready.
+    // Applies the last request. Returns whether it changed what runs. A failed load counts: see
+    // model_ready.
     bool ApplyRequest();
-    bool ApplyUpload(const float *weights, uint32_t hash);
 
     const State &Current() const { return state_; }
 
@@ -38,8 +40,17 @@ class AmpSelection {
     static constexpr uint32_t kBypassCommand = 0;
     static constexpr uint32_t kUploadedCommand = 255;
 
+    struct Choice {
+        uint32_t command;
+        uint32_t upload_hash;
+        // Null once an upload has been applied.
+        const float *upload_weights;
+    };
+
     Engine engine_;
     State state_;
-    uint32_t requested_ = static_cast<uint32_t>(AmpId::Fender);
+    Choice requested_{static_cast<uint32_t>(AmpId::Fender), 0, nullptr};
     uint32_t applied_ = static_cast<uint32_t>(AmpId::Fender);
+
+    bool ApplyUpload();
 };

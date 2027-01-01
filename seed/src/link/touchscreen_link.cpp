@@ -6,6 +6,7 @@
 #include "slp_params.h"
 #include "slp_receiver.h"
 #include "tuner.h"
+#include "usb_log.h"
 #include <algorithm>
 #include <atomic>
 #include <bit>
@@ -19,11 +20,9 @@ static slp_rx_config_t link_cfg;
 static uint32_t link_rx_bytes = 0;
 
 // The next upload may overwrite staging, so a selected profile
-// is copied out at once and waits for TakeSelectedProfile.
+// is copied out at once.
 static uint8_t upload_staging[A2Lite::kWeights * sizeof(float)];
 static float upload_pending[A2Lite::kWeights];
-static bool upload_requested = false;
-static uint32_t upload_requested_hash = 0;
 
 // Raised by the audio callback and reset by SendTelemetry.
 static std::atomic<float> in_peak{0.0f};
@@ -67,8 +66,7 @@ static void OnSelectModel(void *, const slp_select_model_t *m, const uint8_t *we
     if (m->kind == SLP_MODEL_UPLOADED) {
         if (weights) {
             memcpy(upload_pending, weights, sizeof(upload_pending));
-            upload_requested_hash = m->hash;
-            upload_requested = true;
+            handlers.select_upload(upload_pending, m->hash);
         }
         return;
     }
@@ -78,16 +76,16 @@ static void OnSelectModel(void *, const slp_select_model_t *m, const uint8_t *we
         handlers.select_amp(0);
 }
 
-static void OnLink(void *, bool up) { daisy::DaisySeed::PrintLine(">>> touchscreen link %s", up ? "up" : "lost"); }
+static void OnLink(void *, bool up) { usb_log::PrintLine(">>> touchscreen link %s", up ? "up" : "lost"); }
 
 static void OnTuner(void *, bool on, bool mute) {
     tuner_heard_ms = daisy::System::GetNow();
     if (on && !tuner_running) {
         // tuner_feed is false, so the audio callback isn't pushing: safe to clear the detector.
         tuner_detector.Reset();
-        daisy::DaisySeed::PrintLine(">>> tuner on%s", mute ? " (output muted)" : "");
+        usb_log::PrintLine(">>> tuner on%s", mute ? " (output muted)" : "");
     } else if (!on && tuner_running) {
-        daisy::DaisySeed::PrintLine(">>> tuner off");
+        usb_log::PrintLine(">>> tuner off");
     }
     tuner_running = on;
     tuner_mute.store(on && mute, std::memory_order_relaxed);
@@ -96,7 +94,7 @@ static void OnTuner(void *, bool on, bool mute) {
 
 static void StopTunerIfAbandoned() {
     if (tuner_running && daisy::System::GetNow() - tuner_heard_ms > SLP_TUNER_TIMEOUT_MS) {
-        daisy::DaisySeed::PrintLine(">>> tuner off (the touchscreen stopped asking)");
+        usb_log::PrintLine(">>> tuner off (the touchscreen stopped asking)");
         OnTuner(nullptr, false, false);
     }
 }
@@ -169,15 +167,6 @@ void Poll() {
     slp_rx_poll(&link_rx);
 }
 
-bool TakeSelectedProfile(Profile &profile) {
-    if (!upload_requested)
-        return false;
-    upload_requested = false;
-    profile.weights = upload_pending;
-    profile.hash = upload_requested_hash;
-    return true;
-}
-
 void FeedTuner(const float *guitar, size_t frame_count) noexcept {
     if (tuner_feed.load(std::memory_order_relaxed))
         tuner_detector.Push(guitar, frame_count);
@@ -226,7 +215,7 @@ void SendTelemetry(const Status &status) {
             link_cfg.boot_id = daisy::Random::GetValue();
             slp_rx_init(&link_rx, &link_cfg);
             link_ok_ms = now_ms;
-            daisy::DaisySeed::PrintLine(">>> touchscreen link: restarting the handshake");
+            usb_log::PrintLine(">>> touchscreen link: restarting the handshake");
         }
         link_bytes_mark = link_rx_bytes;
         slp_status_t st{};
@@ -236,7 +225,7 @@ void SendTelemetry(const Status &status) {
         st.model_kind = status.bypass ? SLP_MODEL_BYPASS : status.uploaded ? SLP_MODEL_UPLOADED : SLP_MODEL_BUILTIN;
         st.builtin_id = status.bypass || status.uploaded ? 0 : static_cast<uint8_t>(status.amp);
         st.model_hash = status.uploaded && !status.bypass ? status.uploaded_hash : 0;
-        st.flags = SLP_STATUS_AUDIO_RUNNING | (status.bypass ? SLP_STATUS_BYPASS : 0) | (!status.bypass && !status.model_ready ? SLP_STATUS_MODEL_FAILED : 0);
+        st.flags = (status.audio_running ? SLP_STATUS_AUDIO_RUNNING : 0) | (status.bypass ? SLP_STATUS_BYPASS : 0) | (!status.bypass && !status.model_ready ? SLP_STATUS_MODEL_FAILED : 0);
         st.flags |= SLP_STATUS_HAS_TUNER | (status.speaker_fault ? SLP_STATUS_SPEAKER_FAULT : 0);
         slp_rx_send_status(&link_rx, &st);
     }

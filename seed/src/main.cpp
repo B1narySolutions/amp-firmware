@@ -4,9 +4,11 @@
 #include "diagnostics.h"
 #include "link/touchscreen_link.h"
 #include "usb_console.h"
+#include "usb_log.h"
 #include <cstdint>
 
 static daisy::DaisySeed seed;
+static bool audio_running = false;
 static AmpSelection amp_selection({audio_engine::LoadAmp, audio_engine::LoadUploaded, audio_engine::EnterBypass});
 
 extern "C" uint32_t _ssram1_bss[];
@@ -23,7 +25,7 @@ static void InitHardware() {
     seed.Init(true); // 480 MHz boost
     ClearDmaBuffers();
     audio_engine::Init(seed);
-    seed.StartLog(false); // true would block startup until a USB host opens the port
+    usb_log::Init(seed);
 }
 
 static void ApplyAmpRequest() {
@@ -31,29 +33,25 @@ static void ApplyAmpRequest() {
         return;
 
     const AmpSelection::State &state = amp_selection.Current();
+    const char *result = state.model_ready ? "loaded" : "FAILED to load";
     if (state.bypass)
-        seed.PrintLine(">>> bypass");
+        usb_log::PrintLine(">>> bypass");
+    else if (state.uploaded)
+        usb_log::PrintLine(">>> SD profile %08lx %s", static_cast<unsigned long>(state.uploaded_hash), result);
     else
-        seed.PrintLine(">>> %s %s", AmpName(state.amp), state.model_ready ? "loaded" : "FAILED to load");
+        usb_log::PrintLine(">>> %s %s", AmpName(state.amp), result);
 }
 
 static void ToggleCabinet() {
     const bool enabled = !audio_engine::CabinetEnabled();
     audio_engine::SetCabinet(enabled);
-    seed.PrintLine(">>> cabinet EQ %s", enabled ? "on" : "off");
-}
-
-static void ApplyUploadedProfile() {
-    touchscreen_link::Profile profile;
-    if (!touchscreen_link::TakeSelectedProfile(profile) || !amp_selection.ApplyUpload(profile.weights, profile.hash))
-        return;
-
-    seed.PrintLine(">>> SD profile %08lx %s", static_cast<unsigned long>(profile.hash), amp_selection.Current().model_ready ? "loaded" : "FAILED to load");
+    usb_log::PrintLine(">>> cabinet EQ %s", enabled ? "on" : "off");
 }
 
 static void InitTouchscreenLink() {
     touchscreen_link::Handlers handlers;
     handlers.select_amp = [](uint32_t command) { amp_selection.Request(command); };
+    handlers.select_upload = [](const float *weights, uint32_t hash) { amp_selection.RequestUpload(weights, hash); };
     handlers.set_master_gain = audio_engine::SetMasterGain;
     handlers.set_aux_gain = audio_engine::SetAuxGain;
     handlers.reset_speaker = audio_engine::ResetSpeaker;
@@ -96,6 +94,7 @@ static void SendTelemetry() {
     const AmpSelection::State &state = amp_selection.Current();
     const diagnostics::TimingSummary timing = diagnostics::Timing();
     touchscreen_link::Status status;
+    status.audio_running = audio_running;
     status.cpu_avg_x10 = timing.last_avg_us * 1000 / diagnostics::kBlockBudgetUs;
     status.cpu_peak_x10 = timing.last_max_us * 1000 / diagnostics::kBlockBudgetUs;
     status.overruns = timing.total_overruns;
@@ -117,17 +116,18 @@ int main() {
 
     amp_selection.LoadDefault();
     diagnostics::Init();
-    if (!audio_engine::Start())
-        seed.PrintLine("ERROR: the audio callback isn't running, so there is no sound");
+    audio_running = audio_engine::Start();
+    if (!audio_running)
+        usb_log::PrintLine("ERROR: the audio callback isn't running, so there is no sound");
 
     while (true) {
         usb_console::Poll();
         audio_engine::PollBoard();
-        ApplyAmpRequest();
         touchscreen_link::Poll();
-        ApplyUploadedProfile();
+        ApplyAmpRequest();
         ReportStatus();
         SendTelemetry();
+        usb_log::Poll();
         seed.DelayMs(1);
     }
 }

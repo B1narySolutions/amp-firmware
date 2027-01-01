@@ -51,6 +51,12 @@ RULES = {
         "Only the audio callback feeds the watchdog, so stopping audio resets the board. "
         "Use audio_engine::Pause.",
     ),
+    "usb-log": (
+        MAIN,
+        re.compile(r"\bDaisySeed::Print(Line)?\s*\(|\bseed\w*(\.|->)Print(Line)?\s*\(|\bStartLog\s*\("),
+        "libDaisy's logger waits forever once a PC stops reading the port, which stops the main loop. "
+        "Use usb_log::PrintLine.",
+    ),
     "fast-math": (
         BUILD,
         re.compile(r"-ffast-math|-Ofast|-funsafe-math-optimizations|-fassociative-math|-freciprocal-math"),

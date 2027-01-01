@@ -31,6 +31,11 @@ static AmpSelection Booted() {
 
 static void Select(AmpSelection &selection, AmpId amp) { selection.Request(static_cast<uint32_t>(amp)); }
 
+static bool ApplyUpload(AmpSelection &selection, uint32_t hash) {
+    selection.RequestUpload(kWeights, hash);
+    return selection.ApplyRequest();
+}
+
 static void TestBoot() {
     AmpSelection selection = Booted();
     assert(amp_loads == 1 && loaded_amp == AmpId::Fender && selection.Current().model_ready);
@@ -65,30 +70,43 @@ static void TestBypass() {
 
 static void TestUploads() {
     AmpSelection selection = Booted();
-    assert(selection.ApplyUpload(kWeights, 7) && upload_loads == 1 && loaded_weights == kWeights);
+    assert(ApplyUpload(selection, 7) && upload_loads == 1 && loaded_weights == kWeights);
     assert(selection.Current().uploaded && selection.Current().uploaded_hash == 7);
     assert(!selection.ApplyRequest());
 
-    assert(!selection.ApplyUpload(kWeights, 7) && upload_loads == 1);
-    assert(selection.ApplyUpload(kWeights, 8) && upload_loads == 2);
+    assert(!ApplyUpload(selection, 7) && upload_loads == 1);
+    assert(ApplyUpload(selection, 8) && upload_loads == 2);
 
     Select(selection, AmpId::Fender);
     assert(selection.ApplyRequest() && amp_loads == 2 && !selection.Current().uploaded);
-    assert(selection.ApplyUpload(kWeights, 8) && upload_loads == 3);
+    assert(ApplyUpload(selection, 8) && upload_loads == 3);
 
     selection.Request(0);
     assert(selection.ApplyRequest() && selection.Current().bypass);
-    assert(selection.ApplyUpload(kWeights, 8) && upload_loads == 4 && !selection.Current().bypass);
+    assert(ApplyUpload(selection, 8) && upload_loads == 4 && !selection.Current().bypass);
+}
+
+static void TestLastRequestWins() {
+    AmpSelection selection = Booted();
+    selection.RequestUpload(kWeights, 7);
+    Select(selection, AmpId::Vox);
+    assert(selection.ApplyRequest() && loaded_amp == AmpId::Vox && upload_loads == 0);
+    assert(!selection.ApplyRequest());
+
+    Select(selection, AmpId::Marshall);
+    selection.RequestUpload(kWeights, 7);
+    assert(selection.ApplyRequest() && upload_loads == 1 && loaded_amp == AmpId::Vox);
+    assert(!selection.ApplyRequest());
 }
 
 static void TestFailedLoads() {
     AmpSelection selection = Booted();
     load_succeeds = false;
-    assert(selection.ApplyUpload(kWeights, 7) && !selection.Current().model_ready);
-    assert(selection.ApplyUpload(kWeights, 7) && upload_loads == 2);
+    assert(ApplyUpload(selection, 7) && !selection.Current().model_ready);
+    assert(ApplyUpload(selection, 7) && upload_loads == 2);
     load_succeeds = true;
-    assert(selection.ApplyUpload(kWeights, 7) && selection.Current().model_ready);
-    assert(!selection.ApplyUpload(kWeights, 7) && upload_loads == 3);
+    assert(ApplyUpload(selection, 7) && selection.Current().model_ready);
+    assert(!ApplyUpload(selection, 7) && upload_loads == 3);
 
     load_succeeds = false;
     Select(selection, AmpId::Vox);
@@ -101,6 +119,7 @@ int main() {
     TestAmps();
     TestBypass();
     TestUploads();
+    TestLastRequestWins();
     TestFailedLoads();
     std::cout << "Amp selection: requests, bypass, uploads and failed loads passed\n";
 }
