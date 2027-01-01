@@ -1,7 +1,6 @@
 #include "usb_console.h"
-#include "audio/nam_audio.h"
+#include "audio/audio_format.h"
 #include "board/board_io.h"
-#include "diagnostics.h"
 #include "seed_link_proto.h"
 #include "usb_log.h"
 #include <algorithm>
@@ -126,7 +125,7 @@ void Poll() {
 }
 
 void PrintHeader() {
-    usb_log::PrintLine("--- NAM A2-Lite | %s board | %lu-sample blocks @ 48 kHz | budget %lu us/block", board_io::kBoardName, static_cast<unsigned long>(NamAudio::kBlockSize), static_cast<unsigned long>(diagnostics::kBlockBudgetUs));
+    usb_log::PrintLine("--- NAM A2-Lite | %s board | %lu-sample blocks @ 48 kHz | budget %lu us/block", board_io::kBoardName, static_cast<unsigned long>(audio_format::kBlockSize), static_cast<unsigned long>(audio_format::kBlockBudgetUs));
     usb_log::PrintLine("--- amps: 0=bypass 1=Twin65 2=AC30 3=JCM800 4=Princeton 5=Randall | C=cabinet EQ | + and - = volume");
     usb_log::PrintLine("--- effects: G=gate K=compressor O=Tube Screamer M=Big Muff H=chorus D=delay R=hall reverb S=spring reverb");
     usb_log::PrintLine("--- F=turn the speaker back on after a fault | update: B=Daisy bootloader U=STM32 DFU");

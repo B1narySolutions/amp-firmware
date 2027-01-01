@@ -3,6 +3,7 @@
 #include "daisy_seed.h"
 #include "diagnostics.h"
 #include "link/touchscreen_link.h"
+#include "status.h"
 #include "usb_console.h"
 #include "usb_log.h"
 #include <cstdint>
@@ -71,42 +72,14 @@ static void InitUsbConsole() {
     usb_console::Init(seed, handlers);
 }
 
-static void ReportStatus() {
-    const AmpSelection::State &state = amp_selection.Current();
-    const audio_engine::BoardState board = audio_engine::ReadBoard();
-    diagnostics::StatusSnapshot snapshot;
-    snapshot.bypass = state.bypass;
-    snapshot.model_ready = state.model_ready;
-    snapshot.selected_amp = state.amp;
-    snapshot.uploaded = state.uploaded;
-    snapshot.cabinet_enabled = audio_engine::CabinetEnabled();
-    snapshot.supply_good = board.supply_good;
-    snapshot.headphones_in = board.headphones_in;
-    snapshot.supply_volts = board.supply_volts;
-    snapshot.battery_volts = board.battery_volts;
-    snapshot.speaker_level = board.speaker_level;
-    snapshot.speaker_fault = board.speaker_fault;
-    snapshot.headphone_amp_failed = board.headphone_amp_failed;
-    diagnostics::ReportIfDue(seed, snapshot);
-}
-
-static void SendTelemetry() {
-    const AmpSelection::State &state = amp_selection.Current();
-    const diagnostics::TimingSummary timing = diagnostics::Timing();
-    touchscreen_link::Status status;
+static Status ReadStatus() {
+    Status status;
     status.audio_running = audio_running;
-    status.cpu_avg_x10 = timing.last_avg_us * 1000 / diagnostics::kBlockBudgetUs;
-    status.cpu_peak_x10 = timing.last_max_us * 1000 / diagnostics::kBlockBudgetUs;
-    status.overruns = timing.total_overruns;
-    status.bypass = state.bypass;
-    status.model_ready = state.model_ready;
-    status.amp = state.amp;
-    status.uploaded = state.uploaded;
-    status.uploaded_hash = state.uploaded_hash;
-    const audio_engine::BoardState board = audio_engine::ReadBoard();
-    status.battery_volts = board.battery_volts;
-    status.speaker_fault = board.speaker_fault;
-    touchscreen_link::SendTelemetry(status);
+    status.selection = amp_selection.Current();
+    status.cabinet_enabled = audio_engine::CabinetEnabled();
+    status.board = audio_engine::ReadBoard();
+    status.timing = diagnostics::Timing();
+    return status;
 }
 
 int main() {
@@ -125,8 +98,9 @@ int main() {
         audio_engine::PollBoard();
         touchscreen_link::Poll();
         ApplyAmpRequest();
-        ReportStatus();
-        SendTelemetry();
+        const Status status = ReadStatus();
+        diagnostics::ReportIfDue(seed, status);
+        touchscreen_link::SendTelemetry(status);
         usb_log::Poll();
         seed.DelayMs(1);
     }

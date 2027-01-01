@@ -47,7 +47,7 @@ static std::string playing;
 static int loads = 0;
 static std::array<float, A2Lite::kWeights> loaded_weights;
 static float master_gain = 1.0f;
-static audio_engine::BoardState board;
+static BoardStatus board;
 static fx::Rig rig;
 
 static void LetPcRead() {
@@ -132,7 +132,7 @@ void SetAuxGain(float) {}
 void PollBoard() {}
 void ResetSpeaker() {}
 fx::Rig &Effects() { return rig; }
-BoardState ReadBoard() { return board; }
+BoardStatus ReadBoard() { return board; }
 }
 
 const char *const board_io::kBoardName = "test";

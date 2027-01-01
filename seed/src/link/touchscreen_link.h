@@ -1,8 +1,8 @@
 #pragma once
 
 #include "effects.h"
-#include "models/amp_models.h"
 #include "seed_link_proto.h"
+#include "status.h"
 #include <cstddef>
 #include <cstdint>
 
@@ -28,22 +28,6 @@ struct Handlers {
     void (*set_aux_gain)(float gain);
     void (*reset_speaker)();
     fx::Rig *rig;
-};
-
-struct Status {
-    bool audio_running = false;
-    uint32_t cpu_avg_x10 = 0; // Tenths of a percent of the block budget.
-    uint32_t cpu_peak_x10 = 0;
-    uint32_t overruns = 0;
-    bool bypass = false;
-    bool model_ready = false;
-    AmpId amp = AmpId::Fender;
-    // An uploaded profile is loaded, rather than amp.
-    bool uploaded = false;
-    uint32_t uploaded_hash = 0;
-    // 0 without a battery.
-    float battery_volts = 0.0f;
-    bool speaker_fault = false;
 };
 
 void Init(const Handlers &handlers);
