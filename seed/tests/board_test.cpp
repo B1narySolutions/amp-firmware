@@ -171,7 +171,7 @@ static void TestLineOutput() {
             const bool was_enabled = stage.SpeakerEnabled();
             const float before = speaker[47];
             stage.Process(input, headphones, speaker, 48, {true, speaker_on, line_on, true, kSpeakerGain, 1.0f, 1.0f});
-            // SPK_EN only changes in silence, and the speaker never gets more than its limit.
+            // The mute only changes in silence, and the speaker never gets more than its limit.
             if (stage.SpeakerEnabled() != was_enabled)
                 assert(before == 0.0f && speaker[0] <= OutputFade::kStep);
             const float peak = *std::max_element(std::begin(speaker), std::end(speaker));
@@ -241,12 +241,13 @@ static void TestSpeakerAmp() {
             amp.Update(powered, fault, reset && i == 0);
     };
 
-    // Without +5V the fault pin reads low.
+    // Without +5V the amp is held off, whatever the fault pin reads.
+    assert(amp.ShutDown());
     run(1000, false, true);
-    assert(!amp.Ready() && !amp.Faulted() && !amp.ShutDown());
+    assert(!amp.Powered() && !amp.Ready() && !amp.Faulted() && amp.ShutDown());
 
     run(SpeakerAmp::kFaultValidMs, true, true);
-    assert(!amp.Faulted());
+    assert(!amp.Faulted() && amp.Powered() && !amp.ShutDown());
     run(SpeakerAmp::kStartMs - SpeakerAmp::kFaultValidMs - 1, true, false);
     assert(!amp.Ready());
     run(1, true, false);
@@ -287,7 +288,7 @@ static void TestSpeakerAmp() {
 
     // Losing +5V shuts the amp down too, which clears the latch.
     run(1, false, true);
-    assert(!amp.Faulted() && !amp.Ready() && !amp.ShutDown());
+    assert(!amp.Faulted() && !amp.Ready() && amp.ShutDown());
     run(SpeakerAmp::kStartMs, true, false);
     assert(amp.Ready());
 }

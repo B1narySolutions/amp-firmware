@@ -111,7 +111,7 @@ that build has never run on one. On both boards this firmware also:
   On USB alone both outputs stay silent, because the headphone amp has no
   supply, and the console prints `>>> +5V LOW`.
 - **Mutes the speaker while headphones are in.** The speaker fades out, then
-  `SPK_EN` goes low; unplugging does the reverse. On rev 2 the speaker send also
+  the speaker amp is muted; unplugging does the reverse. On rev 2 the speaker send also
   runs 5 dB below the headphones' level, where the speaker amp starts to clip on
   the battery. On the combined board LINE OUT shares the speaker send, and keeps
   playing at a steady level while headphones are in or the speaker is off after a

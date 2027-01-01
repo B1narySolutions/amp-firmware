@@ -44,8 +44,6 @@ static float DTCM_MEM_SECTION reverb_mem[fx::Reverb::kMemFloats];
 static float chorus_mem[fx::Chorus::kMemFloats];
 static fx::Rig rig;
 
-static daisy::GPIO headphone_pin;
-static daisy::GPIO speaker_pin;
 static SupplyGate supply_gate;
 static BatterySense battery_sense;
 // Assumed in until HP_DETECT reads high for 20 ms, preventing a speaker blip at power-up.
@@ -105,7 +103,7 @@ static void AudioCallback(daisy::AudioHandle::InputBuffer input_channels, daisy:
         watchdog::Feed();
 
     const bool powered = supply_gate.Update(seed->adc.GetFloat(kSupplyChannel) * rev2::kAdcReferenceVolts);
-    const bool headphones = headphone_detect.Update(!headphone_pin.Read());
+    const bool headphones = headphone_detect.Update(board_io::HeadphonesIn());
     supply_good.store(powered, std::memory_order_relaxed);
     headphones_in.store(headphones, std::memory_order_relaxed);
     battery_sense.Update(seed->adc.GetFloat(kBatteryChannel) * rev2::kAdcReferenceVolts);
@@ -135,7 +133,7 @@ static void AudioCallback(daisy::AudioHandle::InputBuffer input_channels, daisy:
     controls.line_gain = outputs.line_gain;
     controls.headphone_makeup = HeadphoneMakeup(outputs.headphone_gain, volume);
     output_stage.Process(output_channels[0], output_channels[0], output_channels[1], frame_count, controls);
-    speaker_pin.Write(output_stage.SpeakerEnabled());
+    board_io::MuteSpeaker(!output_stage.SpeakerEnabled());
 
     const uint32_t elapsed_ticks = daisy::System::GetTick() - start_tick;
     diagnostics::LeaveAudioCallback(elapsed_ticks / ticks_per_us);
@@ -145,9 +143,6 @@ void Init(daisy::DaisySeed &daisy_seed) {
     seed = &daisy_seed;
     ticks_per_us = daisy::System::GetTickFreq() / 1000000;
 
-    speaker_pin.Init(rev2::kSpeakerEnable, daisy::GPIO::Mode::OUTPUT);
-    speaker_pin.Write(false);
-    headphone_pin.Init(rev2::kHeadphoneDetect, daisy::GPIO::Mode::INPUT, daisy::GPIO::Pull::PULLUP);
     board_io::Init();
 
     static_assert(NamAudio::kSampleRate == 48000.0, "The codec is set to 48 kHz below");

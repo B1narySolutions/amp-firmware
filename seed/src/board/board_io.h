@@ -6,7 +6,7 @@
 namespace board_io {
 extern const char *const kBoardName;
 
-// Main loop, before audio starts. Leaves the headphone and speaker amps off where the board can.
+// Main loop, before audio starts. Leaves the speaker muted, and both amps off where the board can.
 void Init();
 
 // Main loop, on every pass. volume is a linear gain in [0, 1].
@@ -25,6 +25,10 @@ struct Outputs {
 
 // Audio callback, once per 1 ms block. battery_volts is 0 while it isn't known.
 Outputs Update(bool powered, float battery_volts) noexcept;
+
+// These are the audio callback's too, after Update.
+bool HeadphonesIn() noexcept;
+void MuteSpeaker(bool mute) noexcept;
 
 // These are the main loop's.
 bool SpeakerFault();

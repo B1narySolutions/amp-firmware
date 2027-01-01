@@ -27,7 +27,7 @@ class OutputFade {
 // The rules are in the boards' DESIGN.md, "Firmware requirements".
 class OutputStage {
   public:
-    // SPK_EN takes about 6 ms to mute the speaker amp (calculated). The send stays silent for longer,
+    // The mute pin takes up to about 6 ms to silence the speaker amp (calculated). The send stays silent for longer,
     // then may play louder than the speaker's limit.
     static constexpr uint32_t kMuteBlocks = 20;
 
@@ -75,7 +75,7 @@ class OutputStage {
     bool Silent() const noexcept { return fade_.Silent(); }
 
   private:
-    // What the speaker send is playing for. It sets both SPK_EN and the level, so it only changes
+    // What the speaker send is playing for. It sets both the mute and the level, so it only changes
     // while the send is silent.
     enum class Route : uint8_t { None, Speaker, Line };
 
