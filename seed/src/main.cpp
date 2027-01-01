@@ -90,8 +90,6 @@ int main() {
     amp_selection.LoadDefault();
     diagnostics::Init();
     audio_running = audio_engine::Start();
-    if (!audio_running)
-        usb_log::PrintLine("ERROR: the audio callback isn't running, so there is no sound");
 
     while (true) {
         usb_console::Poll();

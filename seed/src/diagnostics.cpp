@@ -171,6 +171,8 @@ void ReportIfDue(daisy::DaisySeed &seed, const Status &status) {
     usb_log::PrintLine("[%-6s %-18s]  cab %-3s  avg %3lu%% (%4lu us)  peak %3lu%% (%4lu us)  headroom %5ld us  blocks %4lu  overruns %lu", mode, active ? (status.selection.uploaded ? "SD profile" : AmpName(status.selection.amp)) : "-", cabinet, static_cast<unsigned long>(avg_pct), static_cast<unsigned long>(avg_us), static_cast<unsigned long>(peak_pct), static_cast<unsigned long>(max_us), static_cast<long>(headroom_us), static_cast<unsigned long>(callbacks), static_cast<unsigned long>(overrun_count));
     if (overrun_count)
         usb_log::PrintLine(">>> OVERRUN: %lu audio blocks took longer than %lu us", static_cast<unsigned long>(overrun_count), static_cast<unsigned long>(audio_format::kBlockBudgetUs));
+    if (!status.audio_running)
+        usb_log::PrintLine("ERROR: the audio callback isn't running, so there is no sound");
     ReportBoard(status);
     ReportAmps(status);
 

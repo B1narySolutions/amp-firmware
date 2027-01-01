@@ -281,8 +281,11 @@ static void TestStatusReachesBoth() {
 }
 
 static void TestAudioNeverStarts() {
-    pc_reads = true;
     audio_starts = false;
+    RunFor(60000);
+    pc_reads = true;
+    RunFor(50);
+    pc_received.clear();
     RunFor(1000);
     assert(PcReceived("the audio callback isn't running"));
     assert(status_frames > 0 && !(status.flags & SLP_STATUS_AUDIO_RUNNING));
