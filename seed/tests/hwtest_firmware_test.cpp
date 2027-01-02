@@ -7,9 +7,12 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <iostream>
 #include <span>
 #include <string_view>
+#include <sys/mman.h>
+#include <unistd.h>
 
 static constexpr std::size_t kMaxFrames = 4;
 
@@ -114,6 +117,29 @@ static void TestMemoryTestPassesGoodMemory() {
     assert(!FindBadWord(memory));
 }
 
+// Three pages of addresses over two of memory, like SDRAM with a dead address line.
+static void TestMemoryTestFindsAliasedAddresses() {
+    const std::size_t page = static_cast<std::size_t>(sysconf(_SC_PAGESIZE));
+    std::FILE *file = std::tmpfile();
+    assert(file != nullptr);
+    const int descriptor = fileno(file);
+    assert(ftruncate(descriptor, static_cast<off_t>(2 * page)) == 0);
+
+    void *mapping = mmap(nullptr, 3 * page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    assert(mapping != MAP_FAILED);
+    auto *bytes = static_cast<std::byte *>(mapping);
+    const std::array<std::size_t, 3> memory_pages{0, 1, 1};
+    for (std::size_t i = 0; i < memory_pages.size(); ++i) {
+        void *const address = bytes + i * page;
+        assert(mmap(address, page, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, descriptor, static_cast<off_t>(memory_pages[i] * page)) == address);
+    }
+
+    const std::size_t page_words = page / sizeof(float);
+    assert(FindBadWord({static_cast<float *>(mapping), 3 * page_words}) == page_words);
+    munmap(mapping, 3 * page);
+    std::fclose(file);
+}
+
 static void TestCallbackTiming() {
     CallbackTiming timing;
     timing.Record(999);
@@ -135,6 +161,7 @@ int main() {
     TestBootloaderRequest();
     TestCrc32();
     TestMemoryTestPassesGoodMemory();
+    TestMemoryTestFindsAliasedAddresses();
     TestCallbackTiming();
     assert(allocation_count == allocations);
 

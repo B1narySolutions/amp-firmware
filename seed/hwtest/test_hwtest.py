@@ -223,6 +223,9 @@ KEY_REPLIES = {
     "0": ">>> bypass",
     "1": ">>> Fender Twin loaded",
     "2": ">>> Vox AC30 FAILED to load",
+    "3": ">>> Marshall loaded",
+    "4": ">>> Mesa loaded",
+    "5": ">>> Soldano loaded",
 }
 
 
@@ -253,12 +256,14 @@ class FakeMainFirmware:
 
 
 class FirmwareCheckTest(unittest.TestCase):
+    SECONDS = 0.1
+
     def setUp(self):
         with mock.patch("firmware_check.serial.Serial", return_value=FakeMainFirmware()):
             self.console = firmware_check.FirmwareConsole("fake")
 
     def test_amp(self):
-        amp = firmware_check.measure_amp(self.console, "1", 0.01)
+        amp = firmware_check.measure_amp(self.console, "1", self.SECONDS)
         self.assertEqual(
             amp,
             {
@@ -275,23 +280,40 @@ class FirmwareCheckTest(unittest.TestCase):
         )
 
     def test_bypass(self):
-        amp = firmware_check.measure_amp(self.console, "0", 0.01)
+        amp = firmware_check.measure_amp(self.console, "0", self.SECONDS)
         self.assertEqual((amp["name"], amp["loaded"]), ("bypass", True))
 
     def test_failed_load(self):
-        amp = firmware_check.measure_amp(self.console, "2", 0.01)
+        amp = firmware_check.measure_amp(self.console, "2", self.SECONDS)
         self.assertEqual((amp["name"], amp["loaded"]), ("Vox AC30", False))
 
     def test_no_reply(self):
-        self.assertEqual(self.console.select("5", timeout=0.01)[0], None)
+        self.assertEqual(self.console.select("9", timeout=self.SECONDS)[0], None)
 
     def test_allocations_waiting_before_a_switch_count(self):
         self.console.select("1")
         self.console.select("0")
         self.assertEqual(self.console.callback_allocations, 2)
 
+    def test_measure(self):
+        firmware = firmware_check.measure(self.console, log=lambda *_: None, seconds_per_amp=self.SECONDS, switches=5)
+        self.assertEqual([amp["key"] for amp in firmware["amps"]], list("012345"))
+        self.assertEqual((firmware["switches"], firmware["switch_failures"]), (5, 1))
+
+        values = {c.path: c.value for c in checks.evaluate({"firmware": firmware}) if c.path.startswith("firmware.")}
+        self.assertEqual(
+            values,
+            {
+                "firmware.load_failures": 1,
+                "firmware.max_peak_us": 710,
+                "firmware.total_overruns": 6,
+                "firmware.callback_allocations": 24,
+                "firmware.switch_failures": 1,
+            },
+        )
+
     def test_report_section(self):
-        amps = [firmware_check.measure_amp(self.console, "1", 0.01), {"key": "3", "error": "no reply"}]
+        amps = [firmware_check.measure_amp(self.console, "1", self.SECONDS), {"key": "3", "error": "no reply"}]
         firmware = {"amps": amps, "switches": 30, "switch_failures": 0, "switch_seconds_max": 0.25}
         section = report.firmware_section(firmware)
         self.assertIn("| Fender Twin | 650 | 710 | 290 | 1 |", section)

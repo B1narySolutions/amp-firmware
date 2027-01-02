@@ -6,7 +6,7 @@
 #include <span>
 
 // The same as Python's zlib.crc32.
-constexpr std::array<uint32_t, 256> kCrc32Table = [] {
+inline constexpr std::array<uint32_t, 256> kCrc32Table = [] {
     std::array<uint32_t, 256> table{};
     for (uint32_t i = 0; i < table.size(); ++i) {
         uint32_t value = i;
