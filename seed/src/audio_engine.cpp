@@ -16,7 +16,6 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
-#include <cstring>
 
 namespace audio_engine {
 static daisy::DaisySeed *seed = nullptr;
@@ -91,6 +90,8 @@ static void ProcessChain(const float *guitar, const float *aux, float *mix, floa
     aux_input.MixInto(mix, aux, n, aux_target.load(std::memory_order_relaxed));
 }
 
+static float SenseVolts(AdcChannel channel) { return seed->adc.GetFloat(channel) * rev2::kAdcReferenceVolts; }
+
 static void AudioCallback(daisy::AudioHandle::InputBuffer input_channels, daisy::AudioHandle::OutputBuffer output_channels, size_t frame_count) {
     // GetUs() wraps every ~17.9 s (2^32 ticks at 240 MHz), so subtracting two GetUs() values across
     // the wrap yields garbage. Tick subtraction is exact modulo 2^32.
@@ -102,11 +103,11 @@ static void AudioCallback(daisy::AudioHandle::InputBuffer input_channels, daisy:
     if (watchdog_running.load(std::memory_order_acquire))
         watchdog::Feed();
 
-    const bool powered = supply_gate.Update(seed->adc.GetFloat(kSupplyChannel) * rev2::kAdcReferenceVolts);
+    const bool powered = supply_gate.Update(SenseVolts(kSupplyChannel));
     const bool headphones = headphone_detect.Update(board_io::HeadphonesIn());
     supply_good.store(powered, std::memory_order_relaxed);
     headphones_in.store(headphones, std::memory_order_relaxed);
-    battery_sense.Update(seed->adc.GetFloat(kBatteryChannel) * rev2::kAdcReferenceVolts);
+    battery_sense.Update(SenseVolts(kBatteryChannel));
     const float battery = battery_sense.SenseVolts() * rev2::kBatteryPerSense;
     battery_volts.store(battery, std::memory_order_relaxed);
     const board_io::Outputs outputs = board_io::Update(powered, battery);
@@ -139,6 +140,17 @@ static void AudioCallback(daisy::AudioHandle::InputBuffer input_channels, daisy:
     diagnostics::LeaveAudioCallback(elapsed_ticks / ticks_per_us);
 }
 
+// Reads both continuously in the background: the slowest sampling for 5V_SENSE's 50k source, and
+// little enough oversampling that the reading is new every audio block (libDaisy's default would
+// take 2 ms or more). BATT_SENSE's capacitor allows a fast sample, which keeps it that way.
+static void StartAdc() {
+    daisy::AdcChannelConfig inputs[kAdcChannelCount];
+    inputs[kSupplyChannel].InitSingle(rev2::kSupplySense, daisy::AdcChannelConfig::SPEED_810CYCLES_5);
+    inputs[kBatteryChannel].InitSingle(rev2::kBatterySense, daisy::AdcChannelConfig::SPEED_64CYCLES_5);
+    seed->adc.Init(inputs, kAdcChannelCount, daisy::AdcHandle::OVS_4);
+    seed->adc.Start();
+}
+
 void Init(daisy::DaisySeed &daisy_seed) {
     seed = &daisy_seed;
     ticks_per_us = daisy::System::GetTickFreq() / 1000000;
@@ -149,15 +161,7 @@ void Init(daisy::DaisySeed &daisy_seed) {
     seed->SetAudioSampleRate(daisy::SaiHandle::Config::SampleRate::SAI_48KHZ);
     seed->SetAudioBlockSize(NamAudio::kBlockSize);
 
-    // Read both continuously in the background: the slowest sampling for 5V_SENSE's 50k source, and
-    // little enough oversampling that the reading is new every audio block (libDaisy's default would
-    // take 2 ms or more). BATT_SENSE's capacitor allows a fast sample, which keeps it that way.
-    daisy::AdcChannelConfig inputs[kAdcChannelCount];
-    inputs[kSupplyChannel].InitSingle(rev2::kSupplySense, daisy::AdcChannelConfig::SPEED_810CYCLES_5);
-    inputs[kBatteryChannel].InitSingle(rev2::kBatterySense, daisy::AdcChannelConfig::SPEED_64CYCLES_5);
-    seed->adc.Init(inputs, kAdcChannelCount, daisy::AdcHandle::OVS_4);
-    seed->adc.Start();
-
+    StartAdc();
     rig.Init(delay_mem, reverb_mem, chorus_mem);
 }
 
@@ -185,35 +189,37 @@ void Pause() {
     }
 }
 
-static void Resume() { pause_requested.store(false, std::memory_order_release); }
+namespace {
+class ScopedPause {
+  public:
+    ScopedPause() { Pause(); }
+    ~ScopedPause() { pause_requested.store(false, std::memory_order_release); }
+    ScopedPause(const ScopedPause &) = delete;
+    ScopedPause &operator=(const ScopedPause &) = delete;
+};
+}
 
 bool LoadAmp(AmpId amp) {
-    Pause();
+    const ScopedPause pause;
     bypass = false;
-    const bool ready = audio.LoadAmpModel(amp);
-    Resume();
-    return ready;
+    return audio.LoadAmpModel(amp);
 }
 
 bool LoadUploaded(const float *weights) {
-    Pause();
-    memcpy(upload_running, weights, sizeof(upload_running));
+    const ScopedPause pause;
+    std::copy_n(weights, A2Lite::kWeights, upload_running);
     bypass = false;
-    const bool ready = audio.LoadUploadedModel(upload_running);
-    Resume();
-    return ready;
+    return audio.LoadUploadedModel(upload_running);
 }
 
 void EnterBypass() {
-    Pause();
+    const ScopedPause pause;
     bypass = true;
-    Resume();
 }
 
 void SetCabinet(bool enabled) {
-    Pause();
+    const ScopedPause pause;
     audio.SetCabinet(enabled);
-    Resume();
 }
 
 bool CabinetEnabled() { return audio.CabinetEnabled(); }
@@ -231,7 +237,7 @@ BoardStatus ReadBoard() {
     BoardStatus board;
     board.supply_good = supply_good.load(std::memory_order_relaxed);
     board.headphones_in = headphones_in.load(std::memory_order_relaxed);
-    board.supply_volts = seed->adc.GetFloat(kSupplyChannel) * rev2::kAdcReferenceVolts * rev2::kSupplyPerSense;
+    board.supply_volts = SenseVolts(kSupplyChannel) * rev2::kSupplyPerSense;
     board.battery_volts = battery_volts.load(std::memory_order_relaxed);
     board.speaker_level = speaker_level.load(std::memory_order_relaxed);
     board.speaker_fault = board_io::SpeakerFault();
