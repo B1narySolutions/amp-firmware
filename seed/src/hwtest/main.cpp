@@ -3,7 +3,9 @@
 // Protocol: newline-terminated text commands, one reply line each.
 //   id              HWTEST proto=2 ... (audio board, Daisy version, rates, limits, SDRAM check, +5V)
 //   put <frames>    then frames * 2 float32 (L, R interleaved, little-endian)
-//                   as raw bytes; replies OK put <frames> crc=<crc32>
+//                   as raw bytes; replies OK put <frames> crc=<crc32>.
+//                   After more than 1 s without data it is abandoned, with no reply, and the
+//                   bytes after that are commands again; run then needs a new put
 //   run <frames>    plays the first frames of the stimulus, records both inputs;
 //                   refuses, or stops, while +5V is low
 //   sense <blocks>  records +5V in volts and headphones in (1 or 0) once a block
@@ -56,7 +58,6 @@ static std::atomic<bool> watchdog_running{false};
 static SupplyGate supply_gate;
 
 // The main loop's.
-static uint32_t stimulus_frames = 0;
 static std::optional<size_t> bad_sdram_word;
 
 static float SenseVolts() { return seed.adc.GetFloat(0) * rev2::kAdcReferenceVolts; }
@@ -83,7 +84,7 @@ static void AudioCallback(daisy::AudioHandle::InputBuffer in, daisy::AudioHandle
     timing.Record((daisy::System::GetTick() - start_tick) / ticks_per_us);
 }
 
-static void OnUsbReceive(uint8_t *data, uint32_t *byte_count) { receiver.Receive({data, *byte_count}, capture.Current() == Capture::State::Idle); }
+static void OnUsbReceive(uint8_t *data, uint32_t *byte_count) { receiver.Receive({data, *byte_count}, capture.Current() == Capture::State::Idle, daisy::System::GetNow()); }
 
 // Waits for the capture to end and leaves it idle. Running means it timed out.
 static Capture::State FinishCapture(uint32_t expected_ms) {
@@ -124,6 +125,7 @@ static void SetLoad(uint32_t percent) {
 }
 
 static void Run(uint32_t frames) {
+    const uint32_t stimulus_frames = receiver.StimulusFrames();
     if (frames == 0 || frames > stimulus_frames) {
         usb_port::PrintLine("ERR run %lu: only %lu frames uploaded", frames, stimulus_frames);
         return;
@@ -172,9 +174,8 @@ static void PollUsb() {
     }
 
     if (const auto frames = receiver.TakeUpload()) {
-        stimulus_frames = *frames;
-        const auto data = std::as_bytes(stimulus.first(stimulus_frames * Capture::kChannels));
-        usb_port::PrintLine("OK put %lu crc=%08lx", stimulus_frames, Crc32(data));
+        const auto data = std::as_bytes(stimulus.first(*frames * Capture::kChannels));
+        usb_port::PrintLine("OK put %lu crc=%08lx", *frames, Crc32(data));
     }
     if (receiver.TakeUploadRejection())
         usb_port::PrintLine("ERR put: frames must be 1 to %lu, with no capture running", kMaxFrames);

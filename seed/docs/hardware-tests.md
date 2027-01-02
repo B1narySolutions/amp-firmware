@@ -126,7 +126,8 @@ The test firmware turns the Seed3 into a two-channel audio interface that the
 host controls over USB serial. The protocol is described at the top of
 `src/hwtest/main.cpp`:
 
-1. The host uploads a stimulus into SDRAM.
+1. The host uploads a stimulus into SDRAM. If it stops partway, the firmware abandons the upload
+   after 1 s of silence, so the next command, or a reboot into the bootloader, works without a reset.
 2. The firmware plays it on both outputs while recording both inputs in the
    same audio callbacks. It checks `5V_SENSE` every block, and goes silent and
    stops if +5V falls below 4.4 V. The speaker amp stays muted throughout.

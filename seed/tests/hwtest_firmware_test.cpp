@@ -19,12 +19,13 @@ static constexpr std::size_t kMaxFrames = 4;
 struct Rig {
     std::array<float, kMaxFrames * 2> stimulus{};
     CommandReceiver receiver{stimulus};
+    uint32_t now_ms = 0;
 
-    void Receive(std::string_view text, bool capture_idle = true) { receiver.Receive({reinterpret_cast<const uint8_t *>(text.data()), text.size()}, capture_idle); }
+    void Receive(std::string_view text, bool capture_idle = true) { receiver.Receive({reinterpret_cast<const uint8_t *>(text.data()), text.size()}, capture_idle, now_ms); }
 
     void ReceiveFrames(std::span<const float> samples) {
         const auto bytes = std::as_bytes(samples);
-        receiver.Receive({reinterpret_cast<const uint8_t *>(bytes.data()), bytes.size()}, true);
+        receiver.Receive({reinterpret_cast<const uint8_t *>(bytes.data()), bytes.size()}, true, now_ms);
     }
 
     bool HasCommand(std::string_view expected) const { return receiver.Command() != nullptr && receiver.Command() == expected; }
@@ -87,6 +88,100 @@ static void TestRefusedUploadSwallowsItsBytes() {
         rig.Receive("id\n");
         assert(rig.HasCommand("id"));
     }
+}
+
+static constexpr uint32_t kStalledMs = CommandReceiver::kUploadTimeoutMs + 1;
+
+static void TestStalledUploadIsAbandoned() {
+    Rig rig;
+    rig.Receive("put 1\n");
+    rig.ReceiveFrames(std::array{0.5f, -0.5f});
+    assert(rig.receiver.TakeUpload() == 1u && rig.receiver.StimulusFrames() == 1);
+
+    rig.Receive("put 2\n");
+    assert(rig.receiver.StimulusFrames() == 0);
+    rig.ReceiveFrames(std::array{0.25f});
+    rig.now_ms += kStalledMs;
+    rig.Receive("id\n");
+    assert(rig.HasCommand("id"));
+    assert(!rig.receiver.BootloaderRequested());
+    assert(!rig.receiver.TakeUpload() && !rig.receiver.TakeUploadRejection());
+    assert(rig.receiver.StimulusFrames() == 0);
+
+    rig.Receive("put 1\n");
+    rig.ReceiveFrames(std::array{1.0f, -1.0f});
+    assert(rig.receiver.TakeUpload() == 1u && rig.receiver.StimulusFrames() == 1);
+    assert(rig.stimulus[0] == 1.0f && rig.stimulus[1] == -1.0f);
+}
+
+static void TestStalledUploadThenReboot() {
+    Rig rig;
+    rig.Receive("put 2\nB");
+    assert(!rig.receiver.BootloaderRequested());
+    rig.now_ms += kStalledMs;
+    rig.Receive("B");
+    assert(rig.receiver.BootloaderRequested());
+}
+
+static void TestUploadStalledBeforeItsFirstByte() {
+    Rig rig;
+    rig.Receive("put 2\n");
+    rig.now_ms += kStalledMs;
+    rig.Receive("id\n");
+    assert(rig.HasCommand("id"));
+}
+
+static void TestSlowUploadIsNotCutOff() {
+    Rig rig;
+    rig.Receive("put 4\n");
+    for (int byte = 0; byte < 4 * 8; ++byte) {
+        assert(!rig.receiver.TakeUpload());
+        rig.now_ms += CommandReceiver::kUploadTimeoutMs;
+        rig.Receive("B");
+    }
+    assert(rig.receiver.TakeUpload() == 4u);
+    assert(!rig.receiver.BootloaderRequested());
+}
+
+static void TestStalledRefusedUpload() {
+    Rig rig;
+    rig.Receive("put 1\n");
+    rig.ReceiveFrames(std::array{0.5f, -0.5f});
+    assert(rig.receiver.TakeUpload() == 1u);
+
+    rig.Receive("put 5\n");
+    rig.now_ms += CommandReceiver::kUploadTimeoutMs;
+    rig.Receive("B");
+    assert(!rig.receiver.BootloaderRequested());
+
+    rig.now_ms += kStalledMs;
+    rig.Receive("id\nB");
+    assert(rig.HasCommand("id") && rig.receiver.BootloaderRequested());
+    assert(!rig.receiver.TakeUpload() && !rig.receiver.TakeUploadRejection());
+    assert(rig.receiver.StimulusFrames() == 1);
+}
+
+static void TestUploadTimeoutAcrossClockWrap() {
+    for (const bool stalled : {false, true}) {
+        Rig rig;
+        rig.now_ms = UINT32_MAX - 10;
+        rig.Receive("put 1\n");
+        rig.now_ms += 5;
+        rig.Receive("B");
+        assert(!rig.receiver.BootloaderRequested());
+        rig.now_ms += stalled ? kStalledMs : CommandReceiver::kUploadTimeoutMs;
+        assert(rig.now_ms < CommandReceiver::kUploadTimeoutMs);
+        rig.Receive("B");
+        assert(rig.receiver.BootloaderRequested() == stalled);
+    }
+}
+
+static void TestNewUploadReplacesAnUntakenOne() {
+    Rig rig;
+    rig.Receive("put 1\n");
+    rig.ReceiveFrames(std::array{0.5f, -0.5f});
+    rig.Receive("put 2\n");
+    assert(!rig.receiver.TakeUpload());
 }
 
 static void TestRejectsSenselessUploadSizes() {
@@ -157,6 +252,13 @@ int main() {
     TestTruncatesLongLines();
     TestUpload();
     TestRefusedUploadSwallowsItsBytes();
+    TestStalledUploadIsAbandoned();
+    TestStalledUploadThenReboot();
+    TestUploadStalledBeforeItsFirstByte();
+    TestSlowUploadIsNotCutOff();
+    TestStalledRefusedUpload();
+    TestUploadTimeoutAcrossClockWrap();
+    TestNewUploadReplacesAnUntakenOne();
     TestRejectsSenselessUploadSizes();
     TestBootloaderRequest();
     TestCrc32();
