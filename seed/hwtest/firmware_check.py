@@ -1,103 +1,145 @@
+"""Checks the main firmware through its serial keys: each amp's callback timing, then model
+switches."""
+
+from __future__ import annotations
+
 import re
 import time
 
-STATUS = re.compile(r"\[(\w+)\s+(.*?)\s*\]\s+cab (\S+)\s+avg\s+(\d+)% \(\s*(\d+) us\)\s+peak\s+(\d+)% \(\s*(\d+) us\)\s+headroom\s+(-?\d+) us\s+blocks\s+(\d+)\s+overruns (\d+)")
-SWITCH = re.compile(r">>> (.*?) (loaded|FAILED to load)$|>>> bypass$")
-# Printed by src/diagnostics.cpp.
+import serial
+
+# What src/main.cpp and src/diagnostics.cpp print.
+SWITCH = re.compile(r">>> (?:(?P<amp>.*?) (?P<result>loaded|FAILED to load)|bypass)$")
+STATUS = re.compile(
+    r"\[\w+\s+.*?\]\s+cab \S+"
+    r"\s+avg\s+\d+% \(\s*(?P<avg_us>\d+) us\)"
+    r"\s+peak\s+\d+% \(\s*(?P<peak_us>\d+) us\)"
+    r"\s+headroom\s+(?P<headroom_us>-?\d+) us"
+    r"\s+blocks\s+\d+\s+overruns (?P<overruns>\d+)"
+)
 CALLBACK_ALLOCATIONS = re.compile(r"ERROR: (\d+) allocations in the audio callback")
+
+BYPASS_KEY = "0"
+AMP_KEYS = "12345"
+BOOT_KEY = "1"
 
 
 class FirmwareConsole:
     def __init__(self, port):
-        import serial
-
-        self.serial = serial.Serial(port, 115200, timeout=0.2)
+        self._serial = serial.Serial(port, 115200, timeout=0.2)
         # Counted from every line read, because the firmware reports each allocation only once.
         self.callback_allocations = 0
 
-    def close(self):
-        self.serial.close()
+    def __enter__(self):
+        return self
 
-    def lines(self, seconds):
-        deadline = time.time() + seconds
-        while time.time() < deadline:
-            line = self.read_line()
-            if line is not None:
-                yield line
+    def __exit__(self, *_):
+        self._serial.close()
 
-    def read_line(self):
-        raw = self.serial.readline()
-        if not raw:
-            return None
-        line = raw.decode(errors="replace").strip()
-        match = CALLBACK_ALLOCATIONS.search(line)
-        if match:
-            self.callback_allocations += int(match.group(1))
-        return line
+    def read_for(self, seconds):
+        return list(self._lines(seconds))
 
     def select(self, key, timeout=10.0):
-        """Returns (line, seconds)."""
+        """Returns the firmware's SWITCH match, or None if it didn't answer, and the seconds it took."""
         # Read out what is waiting rather than discarding it, so an ERROR line
         # in it still counts.
-        while self.serial.in_waiting:
-            self.read_line()
-        start = time.time()
-        self.serial.write(key.encode())
-        for line in self.lines(timeout):
-            if SWITCH.search(line):
-                return line, time.time() - start
-        return None, None
+        while self._serial.in_waiting:
+            self._read_line()
+        start = time.monotonic()
+        self._serial.write(key.encode())
+        switch = next(filter(None, map(SWITCH.search, self._lines(timeout))), None)
+        return switch, time.monotonic() - start
+
+    def _lines(self, seconds):
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            line = self._read_line()
+            if line:
+                yield line
+
+    def _read_line(self):
+        line = self._serial.readline().decode(errors="replace").strip()
+        if match := CALLBACK_ALLOCATIONS.search(line):
+            self.callback_allocations += int(match[1])
+        return line
 
 
-def run(port, log=print, seconds_per_amp=5, switches=30):
-    console = FirmwareConsole(port)
-    try:
-        for _ in console.lines(2.0):
-            pass
+def loaded(switch):
+    return switch is not None and switch["result"] != "FAILED to load"
 
-        # The firmware ignores a key for what is already selected, and it boots into amp 1, so
-        # bypass goes first.
-        amps = []
-        for key in "012345":
-            line, _ = console.select(key)
-            if line is None:
-                amps.append({"key": key, "error": "no reply"})
-                continue
-            allocations_before = console.callback_allocations
-            stats = [m for m in (STATUS.search(l) for l in console.lines(seconds_per_amp)) if m]
-            callback_allocations = console.callback_allocations - allocations_before
-            # The first status line can include the block that loaded the model.
-            stats = stats[1:] or stats
-            match = SWITCH.search(line)
-            entry = {"key": key, "name": match.group(1) or "bypass", "loaded": "FAILED" not in line, "callback_allocations": callback_allocations}
-            if stats:
-                entry.update({"avg_us": max(int(m.group(5)) for m in stats), "peak_us": max(int(m.group(7)) for m in stats), "headroom_us": min(int(m.group(8)) for m in stats), "overruns": sum(int(m.group(10)) for m in stats), "status_lines": len(stats)})
-            log(f"  {entry.get('name', key)}: peak {entry.get('peak_us')} us, overruns {entry.get('overruns')}")
-            amps.append(entry)
 
-        failures, times = 0, []
-        for i in range(switches):
-            line, seconds = console.select("12345"[i % 5])
-            if line is None or "FAILED" in line:
-                failures += 1
-            else:
-                times.append(seconds)
-        log(f"  {switches} switches, {failures} failed")
+def status_summary(lines):
+    reports = [
+        {key: int(value) for key, value in match.groupdict().items()} for match in map(STATUS.search, lines) if match
+    ]
+    # The first status line can include the block that loaded the model.
+    reports = reports[1:] or reports
+    if not reports:
+        return {}
+    return {
+        "avg_us": max(r["avg_us"] for r in reports),
+        "peak_us": max(r["peak_us"] for r in reports),
+        "headroom_us": min(r["headroom_us"] for r in reports),
+        "overruns": sum(r["overruns"] for r in reports),
+        "status_lines": len(reports),
+    }
 
-        # The amp it boots into. Wait for a status report that covers the last switches.
-        console.select("1")
-        for _ in console.lines(1.5):
-            pass
-        return {
-            "amps": amps,
-            "switches": switches,
-            "switch_failures": failures,
-            "load_failures": sum(1 for a in amps if not a.get("loaded", False)),
-            "switch_seconds_max": round(max(times), 3) if times else None,
-            "switch_seconds_mean": round(sum(times) / len(times), 3) if times else None,
-            "max_peak_us": max((a.get("peak_us", 0) for a in amps), default=None),
-            "total_overruns": sum(a.get("overruns", 0) for a in amps),
-            "callback_allocations": console.callback_allocations,
-        }
-    finally:
-        console.close()
+
+def measure_amp(console, key, seconds):
+    switch, _ = console.select(key)
+    if switch is None:
+        return {"key": key, "error": "no reply"}
+    allocations_before = console.callback_allocations
+    lines = console.read_for(seconds)
+    return {
+        "key": key,
+        "name": switch["amp"] or "bypass",
+        "loaded": loaded(switch),
+        "callback_allocations": console.callback_allocations - allocations_before,
+        **status_summary(lines),
+    }
+
+
+def measure_switches(console, count):
+    times = []
+    for i in range(count):
+        switch, seconds = console.select(AMP_KEYS[i % len(AMP_KEYS)])
+        if loaded(switch):
+            times.append(seconds)
+    return {
+        "switches": count,
+        "switch_failures": count - len(times),
+        "switch_seconds_max": round(max(times), 3) if times else None,
+        "switch_seconds_mean": round(sum(times) / len(times), 3) if times else None,
+    }
+
+
+def measure(console, log=print, seconds_per_amp=5, switches=30):
+    amps = []
+    # The firmware ignores a key for what is already selected, and it boots into amp 1, so
+    # bypass goes first.
+    for key in BYPASS_KEY + AMP_KEYS:
+        amp = measure_amp(console, key, seconds_per_amp)
+        log(f"  {amp.get('name', key)}: peak {amp.get('peak_us')} us, overruns {amp.get('overruns')}")
+        amps.append(amp)
+
+    switching = measure_switches(console, switches)
+    log(f"  {switches} switches, {switching['switch_failures']} failed")
+
+    console.select(BOOT_KEY)
+    # Long enough for a status report that covers the last switches.
+    console.read_for(1.5)
+    return {
+        "amps": amps,
+        **switching,
+        "load_failures": sum(not amp.get("loaded", False) for amp in amps),
+        "max_peak_us": max(amp.get("peak_us", 0) for amp in amps),
+        "total_overruns": sum(amp.get("overruns", 0) for amp in amps),
+        "callback_allocations": console.callback_allocations,
+    }
+
+
+def run(port):
+    with FirmwareConsole(port) as console:
+        console.read_for(2.0)
+        return measure(console)
