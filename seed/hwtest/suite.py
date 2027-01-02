@@ -1,30 +1,64 @@
+"""The measurements, in the order they run. Each returns the values results.json keeps."""
+
+from __future__ import annotations
+
 import struct
+from dataclasses import dataclass
 
 import numpy as np
 
 import analysis as an
 
 LOAD_PERCENT = 80
+LOOPBACK_GAIN_DB = -40.0
+TONE_HZ = 1000.0
+
+# Channel numbers, the same on both boards. Output 1 is the speaker send and input 0 the guitar.
 HEADPHONES = 0
 AUX = 1
-# Each board's connectors. Output 0 is the headphones, 1 the speaker send. The combined board brings
-# the speaker send out on LINE OUT.
+CHANNEL_LETTERS = "LR"
+
+
+@dataclass(frozen=True)
+class Connectors:
+    """Each channel's jack, by channel number."""
+
+    outputs: tuple[str, str]
+    inputs: tuple[str, str]
+
+
 CONNECTORS = {
-    "rev2": {"outputs": ("J4", "J5"), "inputs": ("J1", "J2")},
-    "combined": {"outputs": ("PHONES", "LINE OUT"), "inputs": ("GUITAR", "AUX IN")},
+    "rev2": Connectors(outputs=("J4", "J5"), inputs=("J1", "J2")),
+    # The combined board brings the speaker send out on LINE OUT.
+    "combined": Connectors(outputs=("PHONES", "LINE OUT"), inputs=("GUITAR", "AUX IN")),
 }
 
 
-def loop_name(board, out_ch, in_ch):
-    return f"{CONNECTORS[board]['outputs'][out_ch]} to {CONNECTORS[board]['inputs'][in_ch]}"
+@dataclass(frozen=True)
+class SweepPlot:
+    response: an.Spectrum
+    impulse_response: np.ndarray
+    latency_samples: float
+
+
+@dataclass
+class PlotData:
+    """What the plots need beyond results.json. None for a test that didn't run."""
+
+    noise: an.Spectrum | None = None
+    noise_load: an.Spectrum | None = None
+    linearity: list[dict] | None = None
+    sweep: SweepPlot | None = None
 
 
 def write_wav(path, frames):
-    frames = np.ascontiguousarray(frames, dtype="<f4")
+    """32-bit float, which the standard library's wave module can't write."""
     channels = frames.shape[1]
-    data = frames.tobytes()
+    data = np.ascontiguousarray(frames, dtype="<f4").tobytes()
+    frame_bytes = channels * 4
     header = b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVE"
-    header += b"fmt " + struct.pack("<IHHIIHH", 16, 3, channels, an.FS, an.FS * channels * 4, channels * 4, 32)
+    header += b"fmt "
+    header += struct.pack("<IHHIIHH", 16, 3, channels, an.SAMPLE_RATE, an.SAMPLE_RATE * frame_bytes, frame_bytes, 32)
     header += b"data" + struct.pack("<I", len(data))
     path.write_bytes(header + data)
 
@@ -32,156 +66,27 @@ def write_wav(path, frames):
 class Suite:
     def __init__(self, device, out_dir, log=print):
         self.device = device
-        self.out_dir = out_dir
         self.captures = out_dir / "captures"
         self.captures.mkdir(parents=True, exist_ok=True)
         self.log = log
-        self.board = "rev2"
+        self.plot_data = PlotData()
         self.timing = {"max_us": 0, "overruns": 0, "callbacks": 0}
-        self.plots = {}
-
-    def capture(self, name, stimulus, load=0):
-        self.device.set_load(load)
-        recording, timing = self.device.play_record(stimulus)
-        write_wav(self.captures / f"{name}_stimulus.wav", stimulus)
-        write_wav(self.captures / f"{name}_recording.wav", recording)
-        self.timing["max_us"] = max(self.timing["max_us"], timing["max_us"])
-        self.timing["overruns"] += timing["overruns"]
-        self.timing["callbacks"] += timing["callbacks"]
-        return recording
-
-    def routing(self):
-        gains = np.zeros((2, 2))
-        for out_ch in (0, 1):
-            channels = (out_ch == 0, out_ch == 1)
-            rec = self.capture(f"routing_out{'LR'[out_ch]}", an.stereo(an.tone(1000.0, -10.0, 0.8), channels))
-            for in_ch in (0, 1):
-                gains[out_ch, in_ch] = an.tone_metrics(an.settled(rec[:, in_ch], 0.1), 1000.0)["level_dbfs"] + 10.0
-        out_ch, in_ch = np.unravel_index(np.argmax(gains), gains.shape)
-        loopback = bool(gains[out_ch, in_ch] > -40.0)
-        return {
-            "loopback": loopback,
-            "loop": loop_name(self.board, int(out_ch), int(in_ch)) if loopback else None,
-            "out_channel": int(out_ch),
-            "output": "LR"[out_ch],
-            "input": "LR"[in_ch],
-            "in_channel": int(in_ch),
-            "loop_gain_db": round(float(gains[out_ch, in_ch]), 2),
-            "crosstalk_db": round(float(gains[1 - out_ch, in_ch] - gains[out_ch, in_ch]), 1) if loopback else None,
-            "gain_matrix_db": {f"out{'LR'[o]}_to_in{'LR'[i]}": round(float(gains[o, i]), 1) for o in (0, 1) for i in (0, 1)},
-        }
-
-    def noise(self, in_ch, load):
-        name = "noise_load" if load else "noise"
-        rec = self.capture(name, an.stereo(an.silence(4.0)), load)
-        x = an.settled(rec[:, in_ch], 0.5)
-        freqs, spectrum = an.averaged_spectrum(x)
-        self.plots[name] = (freqs, spectrum)
-        return {
-            "load_percent": load,
-            "noise_dbfs": round(float(an.rms_dbfs(an.band_rms(x))), 1),
-            "noise_a_dbfs": round(float(an.rms_dbfs(an.band_rms(x, weighted=True))), 1),
-            "dc_offset_fs": round(float(np.mean(x)), 6),
-            "hum": an.mains_hum(freqs, spectrum),
-            "spurs": an.find_spurs(freqs, spectrum),
-            "other_input_noise_a_dbfs": round(float(an.rms_dbfs(an.band_rms(an.settled(rec[:, 1 - in_ch], 0.5), weighted=True))), 1),
-        }
-
-    def tones(self, in_ch, noise):
-        loud = an.tone_metrics(an.settled(self.capture("tone_-1dBFS", an.stereo(an.tone(1000.0, -1.0, 2.0)))[:, in_ch]), 1000.0)
-        quiet = an.tone_metrics(an.settled(self.capture("tone_-60dBFS", an.stereo(an.tone(1000.0, -60.0, 3.0)))[:, in_ch]), 1000.0)
-        # Full-scale out arrives at loud's level + 1 dB; SNR is that over the
-        # idle noise. AES17 dynamic range is 60 dB minus the -60 dBFS tone's
-        # A-weighted THD+N ratio.
-        full_scale = loud["level_dbfs"] + 1.0
-        return {
-            "full_scale_out_at_input_dbfs": round(full_scale, 2),
-            "snr_db": round(full_scale - noise["noise_dbfs"], 1),
-            "snr_a_db": round(full_scale - noise["noise_a_dbfs"], 1),
-            "dynamic_range_a_db": round(60.0 - quiet["thdn_a_db"], 1),
-            "thdn_-1dBFS_db": round(loud["thdn_db"], 1),
-            "thdn_-1dBFS_percent": round(100 * 10 ** (loud["thdn_db"] / 20), 4),
-            "thd_-1dBFS_db": round(loud["thd_db"], 1),
-            "harmonics_-1dBFS_dbc": loud["harmonics_dbc"],
-        }
-
-    def linearity(self, in_ch):
-        levels = np.arange(-60.0, 0.1, 3.0)
-        segment = 0.3
-        mono = np.concatenate([an.tone(1000.0, level, segment) for level in levels])
-        rec = self.capture("linearity", an.stereo(mono))[:, in_ch]
-        n = int(segment * an.FS)
-        rows = []
-        for i, level in enumerate(levels):
-            m = an.tone_metrics(an.settled(rec[i * n : (i + 1) * n]), 1000.0)
-            rows.append({"out_dbfs": float(level), "in_dbfs": round(m["level_dbfs"], 2), "gain_db": round(m["level_dbfs"] - level, 2), "thdn_db": round(m["thdn_db"], 1), "thd_db": round(m["thd_db"], 1)})
-        self.plots["linearity"] = rows
-        reference = next(r["gain_db"] for r in rows if r["out_dbfs"] == -21.0)
-        compressed = [r["out_dbfs"] for r in rows if r["gain_db"] < reference - 0.5]
-        # Clipping shows as harmonics (THD above 1 %) at every level from its start up to full scale.
-        # Quiet levels alone can pass 1 % on noise.
-        clipping = []
-        for r in reversed(rows):
-            if r["thd_db"] <= -40.0:
-                break
-            clipping.insert(0, r["out_dbfs"])
-        return {
-            "rows": rows,
-            "gain_spread_db": round(max(r["gain_db"] for r in rows) - min(r["gain_db"] for r in rows), 2),
-            "compression_starts_dbfs": compressed[0] if compressed else None,
-            "clipping_starts_dbfs": clipping[0] if clipping else None,
-        }
-
-    def sweep(self, in_ch):
-        sweep = an.log_sweep(10.0, 23000.0, -12.0, 5.0)
-        played = np.concatenate([sweep, an.silence(1.5)])
-        rec = self.capture("sweep", an.stereo(played))[:, in_ch]
-        ir = an.impulse_response(played, rec)
-        latency, polarity = an.latency_and_polarity(ir)
-        f, mag = an.frequency_response(ir, latency)
-        smooth = an.smooth_octave(f, mag)
-        self.plots["sweep"] = (f, smooth, ir, latency)
-        return {
-            "latency_samples": round(float(latency), 2),
-            "latency_ms": round(float(latency) / an.FS * 1000.0, 3),
-            "polarity": "inverted" if polarity < 0 else "normal",
-            **an.response_summary(f, smooth),
-        }
-
-    def continuity(self, in_ch):
-        freq = 997.0
-        rec = self.capture("continuity", an.stereo(an.tone(freq, -6.0, 12.0)), LOAD_PERCENT)[:, in_ch]
-        events, residual_dbfs, threshold_dbfs = an.find_glitches(an.settled(rec, 0.2), freq)
-        return {"seconds": 12.0, "load_percent": LOAD_PERCENT, "glitches": len(events), "glitch_samples": events[:20], "residual_dbfs": round(residual_dbfs, 1), "threshold_dbfs": round(threshold_dbfs, 1)}
-
-    def board_signals(self, routing):
-        readings, _ = self.device.record_sense(1000)
-        volts, plugged = readings[:, 0], readings[:, 1] > 0.5
-        supply = {"mean_v": round(float(volts.mean()), 3), "peak_to_peak_v": round(float(np.ptp(volts)), 4)}
-        detect = {"plugged_in": bool(plugged.mean() > 0.5), "changes": int(np.count_nonzero(np.diff(plugged)))}
-        if routing["loopback"]:
-            detect["matches_loop"] = detect["plugged_in"] == (routing["out_channel"] == HEADPHONES)
-        return supply, detect
 
     def run(self):
-        results = {"device": self.device.identify(), "tests": {}}
-        self.board = results["device"]["audio_board"]
-        tests = results["tests"]
+        identity = self.device.identify()
+        tests = {}
 
         # First, because the rest analyze the input the loopback reaches.
         self.log("routing: which output reaches which input")
-        tests["routing"] = self.routing()
-        in_ch = tests["routing"]["in_channel"]
-        loopback = tests["routing"]["loopback"]
-        if not loopback:
+        routing = tests["routing"] = self.routing(CONNECTORS[identity["audio_board"]])
+        in_ch = routing["in_channel"]
+        if not routing["loopback"]:
             self.log("  no loopback found: measuring the input alone (plug output into input for the full suite)")
 
         self.log("noise: idle, then with the CPU loaded")
-        tests["noise"] = self.noise(in_ch, 0)
-        tests["noise_load"] = self.noise(in_ch, LOAD_PERCENT)
-        tests["noise_load"]["increase_a_db"] = round(tests["noise_load"]["noise_a_dbfs"] - tests["noise"]["noise_a_dbfs"], 1)
+        tests["noise"], tests["noise_load"] = self.noise(in_ch)
 
-        if loopback:
+        if routing["loopback"]:
             self.log("tones: SNR, THD+N, dynamic range")
             tests["tones"] = self.tones(in_ch, tests["noise"])
             self.log("linearity: -60 to 0 dBFS")
@@ -192,7 +97,169 @@ class Suite:
             tests["continuity"] = self.continuity(in_ch)
 
         self.log("board: +5V and headphone detect")
-        tests["supply"], tests["headphone_detect"] = self.board_signals(tests["routing"])
+        tests["supply"], tests["headphone_detect"] = self.board_signals(routing)
         self.device.set_load(0)
-        tests["timing"] = dict(self.timing)
-        return results
+        tests["timing"] = self.timing
+        return {"device": identity, "tests": tests}
+
+    def capture(self, name, stimulus, load=0):
+        self.device.set_load(load)
+        recording, timing = self.device.play_record(stimulus)
+        write_wav(self.captures / f"{name}_stimulus.wav", stimulus)
+        write_wav(self.captures / f"{name}_recording.wav", recording)
+        self.timing["max_us"] = max(self.timing["max_us"], timing.max_us)
+        self.timing["overruns"] += timing.overruns
+        self.timing["callbacks"] += timing.callbacks
+        return recording
+
+    def routing(self, connectors):
+        played_dbfs = -10.0
+        gains = np.zeros((2, 2))
+        for out_ch, letter in enumerate(CHANNEL_LETTERS):
+            only_this_output = (out_ch == 0, out_ch == 1)
+            stimulus = an.stereo(an.tone(TONE_HZ, played_dbfs, 0.8), only_this_output)
+            recording = self.capture(f"routing_out{letter}", stimulus)
+            for in_ch in range(2):
+                metrics = an.tone_metrics(an.settled(recording[:, in_ch], 0.1), TONE_HZ)
+                gains[out_ch, in_ch] = metrics.level_dbfs - played_dbfs
+
+        out_ch, in_ch = (int(i) for i in np.unravel_index(np.argmax(gains), gains.shape))
+        gain = gains[out_ch, in_ch]
+        loopback = bool(gain > LOOPBACK_GAIN_DB)
+        return {
+            "loopback": loopback,
+            "loop": f"{connectors.outputs[out_ch]} to {connectors.inputs[in_ch]}" if loopback else None,
+            "out_channel": out_ch,
+            "output": CHANNEL_LETTERS[out_ch],
+            "input": CHANNEL_LETTERS[in_ch],
+            "in_channel": in_ch,
+            "loop_gain_db": round(float(gain), 2),
+            "crosstalk_db": round(float(gains[1 - out_ch, in_ch] - gain), 1) if loopback else None,
+            "gain_matrix_db": {
+                f"out{out_letter}_to_in{in_letter}": round(float(gains[o, i]), 1)
+                for o, out_letter in enumerate(CHANNEL_LETTERS)
+                for i, in_letter in enumerate(CHANNEL_LETTERS)
+            },
+        }
+
+    def noise(self, in_ch):
+        idle, self.plot_data.noise = self._noise_at_load(in_ch, "noise", 0)
+        loaded, self.plot_data.noise_load = self._noise_at_load(in_ch, "noise_load", LOAD_PERCENT)
+        loaded["increase_a_db"] = round(loaded["noise_a_dbfs"] - idle["noise_a_dbfs"], 1)
+        return idle, loaded
+
+    def _noise_at_load(self, in_ch, name, load):
+        recording = an.settled(self.capture(name, an.stereo(an.silence(4.0)), load), 0.5)
+        x, other_input = recording[:, in_ch], recording[:, 1 - in_ch]
+        spectrum = an.averaged_spectrum(x)
+        result = {
+            "load_percent": load,
+            "noise_dbfs": round(an.noise_dbfs(x), 1),
+            "noise_a_dbfs": round(an.noise_dbfs(x, weighted=True), 1),
+            "dc_offset_fs": round(float(np.mean(x)), 6),
+            "hum": an.mains_hum(spectrum),
+            "spurs": an.find_spurs(spectrum),
+            "other_input_noise_a_dbfs": round(an.noise_dbfs(other_input, weighted=True), 1),
+        }
+        return result, spectrum
+
+    def tones(self, in_ch, noise):
+        loud = self._tone_at(in_ch, "tone_-1dBFS", -1.0, 2.0)
+        quiet = self._tone_at(in_ch, "tone_-60dBFS", -60.0, 3.0)
+        # Full-scale out arrives at loud's level + 1 dB; SNR is that over the
+        # idle noise. AES17 dynamic range is 60 dB minus the -60 dBFS tone's
+        # A-weighted THD+N ratio.
+        full_scale = loud.level_dbfs + 1.0
+        return {
+            "full_scale_out_at_input_dbfs": round(full_scale, 2),
+            "snr_db": round(full_scale - noise["noise_dbfs"], 1),
+            "snr_a_db": round(full_scale - noise["noise_a_dbfs"], 1),
+            "dynamic_range_a_db": round(60.0 - quiet.thdn_a_db, 1),
+            "thdn_-1dBFS_db": round(loud.thdn_db, 1),
+            "thdn_-1dBFS_percent": round(100 * an.from_db(loud.thdn_db), 4),
+            "thd_-1dBFS_db": round(loud.thd_db, 1),
+            "harmonics_-1dBFS_dbc": loud.harmonics_dbc,
+        }
+
+    def _tone_at(self, in_ch, name, dbfs, seconds):
+        recording = self.capture(name, an.stereo(an.tone(TONE_HZ, dbfs, seconds)))
+        return an.tone_metrics(an.settled(recording[:, in_ch]), TONE_HZ)
+
+    def linearity(self, in_ch):
+        levels = np.arange(-60.0, 0.1, 3.0)
+        stimulus = np.concatenate([an.tone(TONE_HZ, level, 0.3) for level in levels])
+        recording = self.capture("linearity", an.stereo(stimulus))[:, in_ch]
+        rows = [
+            self._linearity_row(float(level), segment)
+            for level, segment in zip(levels, np.split(recording, len(levels)))
+        ]
+        self.plot_data.linearity = rows
+
+        gains = [row["gain_db"] for row in rows]
+        reference = next(row["gain_db"] for row in rows if row["out_dbfs"] == -21.0)
+        return {
+            "rows": rows,
+            "gain_spread_db": round(max(gains) - min(gains), 2),
+            "compression_starts_dbfs": next(
+                (row["out_dbfs"] for row in rows if row["gain_db"] < reference - 0.5), None
+            ),
+            "clipping_starts_dbfs": self._clipping_start(rows),
+        }
+
+    @staticmethod
+    def _linearity_row(out_dbfs, segment):
+        metrics = an.tone_metrics(an.settled(segment), TONE_HZ)
+        return {
+            "out_dbfs": out_dbfs,
+            "in_dbfs": round(metrics.level_dbfs, 2),
+            "gain_db": round(metrics.level_dbfs - out_dbfs, 2),
+            "thdn_db": round(metrics.thdn_db, 1),
+            "thd_db": round(metrics.thd_db, 1),
+        }
+
+    @staticmethod
+    def _clipping_start(rows):
+        """Clipping shows as harmonics (THD above 1 %) at every level from its start up to full
+        scale. Quiet levels alone can pass 1 % on noise."""
+        start = None
+        for row in reversed(rows):
+            if row["thd_db"] <= -40.0:
+                break
+            start = row["out_dbfs"]
+        return start
+
+    def sweep(self, in_ch):
+        played = np.concatenate([an.log_sweep(10.0, 23000.0, -12.0, 5.0), an.silence(1.5)])
+        recording = self.capture("sweep", an.stereo(played))[:, in_ch]
+        ir = an.impulse_response(played, recording)
+        latency, polarity = an.latency_and_polarity(ir)
+        response = an.smooth_octave(an.frequency_response(ir, latency))
+        self.plot_data.sweep = SweepPlot(response, ir, latency)
+        return {
+            "latency_samples": round(latency, 2),
+            "latency_ms": round(latency / an.SAMPLE_RATE * 1000.0, 3),
+            "polarity": "inverted" if polarity < 0 else "normal",
+            **an.response_summary(response),
+        }
+
+    def continuity(self, in_ch):
+        freq, seconds = 997.0, 12.0
+        recording = self.capture("continuity", an.stereo(an.tone(freq, -6.0, seconds)), LOAD_PERCENT)
+        glitches = an.find_glitches(an.settled(recording[:, in_ch], 0.2), freq)
+        return {
+            "seconds": seconds,
+            "load_percent": LOAD_PERCENT,
+            "glitches": len(glitches.samples),
+            "glitch_samples": glitches.samples[:20],
+            "residual_dbfs": round(glitches.residual_dbfs, 1),
+            "threshold_dbfs": round(glitches.threshold_dbfs, 1),
+        }
+
+    def board_signals(self, routing):
+        readings, _ = self.device.record_sense(1000)
+        volts, plugged = readings[:, 0], readings[:, 1] > 0.5
+        supply = {"mean_v": round(float(volts.mean()), 3), "peak_to_peak_v": round(float(np.ptp(volts)), 4)}
+        detect = {"plugged_in": bool(plugged.mean() > 0.5), "changes": int(np.count_nonzero(np.diff(plugged)))}
+        if routing["loopback"]:
+            detect["matches_loop"] = detect["plugged_in"] == (routing["out_channel"] == HEADPHONES)
+        return supply, detect

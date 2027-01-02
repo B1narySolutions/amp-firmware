@@ -10,7 +10,7 @@ OBJ = build/tests/obj
 ENGINE_DIGESTS = tests/engine_digests.txt
 
 # To add a test, put its name in a list and its sources below. The compiler tracks the headers.
-TESTS = nam_processor_test cab_filter_test output_controls_test board_test capture_test amp_selection_test control_loop_test
+TESTS = nam_processor_test cab_filter_test output_controls_test board_test capture_test hwtest_firmware_test amp_selection_test control_loop_test
 MODEL_TESTS = nam_audio_test engine_digest_test a2_test
 
 AUDIO_PATH_SOURCES = src/audio/nam_audio.cpp src/audio/cab_filter.cpp src/audio/output_controls.cpp src/models/amp_models.cpp src/models/a2_lite.cpp src/audio/nam_processor.cpp
