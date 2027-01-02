@@ -1,6 +1,7 @@
 #include "link/touchscreen_link.h"
 #include "audio/nam_audio.h"
 #include "daisy_seed.h"
+#include "interval.h"
 #include "link/link_uart.h"
 #include "models/a2_lite.h"
 #include "slp_params.h"
@@ -37,16 +38,17 @@ static std::atomic<bool> tuner_mute{false};
 static bool tuner_running = false;
 static uint32_t tuner_heard_ms = 0;
 static_assert(SLP_TUNER_TIMEOUT_MS > 2 * SLP_TUNER_REPEAT_MS, "One lost SET_TUNER must not stop the tuner");
-static constexpr uint32_t kTunerPeriodMs = 50;
 // The Seed's real audio rate: libDaisy's PLL3 (16 MHz / 6 * 295 / 16 = 49.167 MHz) through the
 // SAI's divide by 1024 is 48014.3 Hz, not the 48000 it reports. Pitches read 0.52 cents flat
 // without this.
 static constexpr float kSeedAudioRate = 16e6f / 6.0f * 295.0f / 16.0f / 1024.0f;
 
-static uint32_t last_status_ms = 0;
-static uint32_t last_meters_ms = 0;
-static uint32_t last_tuner_ms = 0;
-static uint32_t last_battery_ms = 0;
+static Interval status_interval(500);
+static Interval meters_interval(33);
+static Interval tuner_interval(50);
+static Interval battery_interval(SLP_BATTERY_PERIOD_MS);
+
+static constexpr uint32_t kHandshakeTimeoutMs = 3000;
 static uint32_t link_ok_ms = 0;
 static uint32_t link_bytes_mark = 0;
 
@@ -118,20 +120,7 @@ static void OnChain(void *, const uint8_t *fx, uint8_t len) { handlers.rig->SetC
 
 static void OnResetSpeaker(void *) { handlers.reset_speaker(); }
 
-void Init(const Handlers &link_handlers) {
-    handlers = link_handlers;
-    tuner_detector.SetSampleRate(kSeedAudioRate);
-    link_uart::Init();
-
-    // A new boot_id every boot tells the touchscreen to resend everything.
-    daisy::Random::Init();
-    slp_rx_config_t &cfg = link_cfg;
-    cfg.send = LinkSend;
-    cfg.now_ms = LinkNow;
-    cfg.boot_id = daisy::Random::GetValue();
-    cfg.fw_version = "nam-a2";
-    cfg.sample_rate_hz = static_cast<uint32_t>(NamAudio::kSampleRate);
-    cfg.block_size = NamAudio::kBlockSize;
+static void ListBuiltins() {
     for (int i = 0; i < kAmpCount; ++i) {
         builtins[i].id = static_cast<uint8_t>(i + 1);
         // A copy loop: snprintf would link more of newlib for a plain copy.
@@ -141,6 +130,27 @@ void Init(const Handlers &link_handlers) {
             builtins[i].name[k] = name[k];
         builtins[i].name[k] = '\0';
     }
+}
+
+// A new boot_id tells the touchscreen to resend everything.
+static void StartHandshake() {
+    link_cfg.boot_id = daisy::Random::GetValue();
+    slp_rx_init(&link_rx, &link_cfg);
+}
+
+void Init(const Handlers &link_handlers) {
+    handlers = link_handlers;
+    tuner_detector.SetSampleRate(kSeedAudioRate);
+    link_uart::Init();
+    daisy::Random::Init();
+    ListBuiltins();
+
+    slp_rx_config_t &cfg = link_cfg;
+    cfg.send = LinkSend;
+    cfg.now_ms = LinkNow;
+    cfg.fw_version = "nam-a2";
+    cfg.sample_rate_hz = static_cast<uint32_t>(NamAudio::kSampleRate);
+    cfg.block_size = NamAudio::kBlockSize;
     cfg.builtins = builtins;
     cfg.builtin_count = kAmpCount;
     cfg.model_buf = upload_staging;
@@ -153,7 +163,7 @@ void Init(const Handlers &link_handlers) {
     cfg.on_chain = OnChain;
     cfg.on_tuner = OnTuner;
     cfg.on_reset_speaker = OnResetSpeaker;
-    slp_rx_init(&link_rx, &cfg);
+    StartHandshake();
 }
 
 void Poll() {
@@ -204,56 +214,83 @@ static int16_t PeakToCentiDb(float x) {
 // Tenths of a percent of the block budget.
 static uint16_t TenthsOfBudget(uint32_t us) { return static_cast<uint16_t>(us * 1000 / audio_format::kBlockBudgetUs); }
 
+// Bytes arriving but no link for 3 s: the touchscreen already knows this boot and sent
+// its one HELLO reply when it couldn't arrive (say, a cable connected one wire at a
+// time), so it won't send another. A new boot_id makes it answer and resend everything,
+// as after a reboot of the Seed, without touching the audio.
+static void RestartStuckHandshake(uint32_t now_ms) {
+    const bool touchscreen_silent = link_rx_bytes == link_bytes_mark;
+    link_bytes_mark = link_rx_bytes;
+    if (slp_rx_link_up(&link_rx) || touchscreen_silent) {
+        link_ok_ms = now_ms;
+    } else if (now_ms - link_ok_ms >= kHandshakeTimeoutMs) {
+        StartHandshake();
+        link_ok_ms = now_ms;
+        usb_log::PrintLine(">>> touchscreen link: restarting the handshake");
+    }
+}
+
+static void SendStatus(const Status &status) {
+    const AmpSelection::State &selection = status.selection;
+    slp_status_t st{};
+    st.cpu_avg_x10 = TenthsOfBudget(status.timing.avg_us);
+    st.cpu_peak_x10 = TenthsOfBudget(status.timing.max_us);
+    st.overruns = status.timing.total_overruns;
+    st.flags = SLP_STATUS_HAS_TUNER;
+
+    if (selection.bypass) {
+        st.model_kind = SLP_MODEL_BYPASS;
+        st.flags |= SLP_STATUS_BYPASS;
+    } else if (selection.uploaded) {
+        st.model_kind = SLP_MODEL_UPLOADED;
+        st.model_hash = selection.uploaded_hash;
+    } else {
+        st.model_kind = SLP_MODEL_BUILTIN;
+        st.builtin_id = static_cast<uint8_t>(selection.amp);
+    }
+
+    if (!selection.bypass && !selection.model_ready)
+        st.flags |= SLP_STATUS_MODEL_FAILED;
+    if (status.audio_running)
+        st.flags |= SLP_STATUS_AUDIO_RUNNING;
+    if (status.board.speaker_fault)
+        st.flags |= SLP_STATUS_SPEAKER_FAULT;
+    slp_rx_send_status(&link_rx, &st);
+}
+
+static void SendTunerReading() {
+    const tuner::Detector::Result reading = tuner_detector.Estimate();
+    slp_tuner_t t{};
+    t.freq_mhz = reading.hz > 0 ? static_cast<uint32_t>(reading.hz * 1000.0f + 0.5f) : 0;
+    t.level_cdb = reading.level_db > -120.0f ? static_cast<int16_t>(reading.level_db * 100.0f) : SLP_METER_SILENCE;
+    t.clarity = static_cast<uint8_t>(std::clamp(reading.clarity * 100.0f + 0.5f, 0.0f, 100.0f));
+    slp_rx_send_tuner(&link_rx, &t);
+}
+
+static void SendBattery(float volts) {
+    const slp_battery_t battery{static_cast<uint16_t>(volts * 1000.0f + 0.5f)};
+    slp_rx_send_battery(&link_rx, &battery);
+}
+
+static void SendMeters() {
+    slp_meters_t m{};
+    m.in_peak_cdb = PeakToCentiDb(in_peak.exchange(0.0f));
+    m.out_peak_cdb = PeakToCentiDb(out_peak.exchange(0.0f));
+    m.clip_count = clip_count.load(std::memory_order_relaxed);
+    slp_rx_send_meters(&link_rx, &m);
+}
+
 void SendTelemetry(const Status &status) {
     const uint32_t now_ms = daisy::System::GetNow();
-    if (now_ms - last_status_ms >= 500) {
-        last_status_ms = now_ms;
-        // Bytes arriving but no link for 3 s: the touchscreen already knows this boot and sent
-        // its one HELLO reply when it couldn't arrive (say, a cable connected one wire at a
-        // time), so it won't send another. A new boot_id makes it answer and resend everything,
-        // as after a reboot of the Seed, without touching the audio.
-        if (slp_rx_link_up(&link_rx) || link_rx_bytes == link_bytes_mark)
-            link_ok_ms = now_ms;
-        else if (now_ms - link_ok_ms >= 3000) {
-            link_cfg.boot_id = daisy::Random::GetValue();
-            slp_rx_init(&link_rx, &link_cfg);
-            link_ok_ms = now_ms;
-            usb_log::PrintLine(">>> touchscreen link: restarting the handshake");
-        }
-        link_bytes_mark = link_rx_bytes;
-        slp_status_t st{};
-        st.cpu_avg_x10 = TenthsOfBudget(status.timing.avg_us);
-        st.cpu_peak_x10 = TenthsOfBudget(status.timing.max_us);
-        st.overruns = status.timing.total_overruns;
-        st.model_kind = status.selection.bypass ? SLP_MODEL_BYPASS : status.selection.uploaded ? SLP_MODEL_UPLOADED : SLP_MODEL_BUILTIN;
-        st.builtin_id = status.selection.bypass || status.selection.uploaded ? 0 : static_cast<uint8_t>(status.selection.amp);
-        st.model_hash = status.selection.uploaded && !status.selection.bypass ? status.selection.uploaded_hash : 0;
-        st.flags = (status.audio_running ? SLP_STATUS_AUDIO_RUNNING : 0) | (status.selection.bypass ? SLP_STATUS_BYPASS : 0) | (!status.selection.bypass && !status.selection.model_ready ? SLP_STATUS_MODEL_FAILED : 0);
-        st.flags |= SLP_STATUS_HAS_TUNER | (status.board.speaker_fault ? SLP_STATUS_SPEAKER_FAULT : 0);
-        slp_rx_send_status(&link_rx, &st);
+    if (status_interval.Due(now_ms)) {
+        RestartStuckHandshake(now_ms);
+        SendStatus(status);
     }
-    if (tuner_running && now_ms - last_tuner_ms >= kTunerPeriodMs) {
-        last_tuner_ms = now_ms;
-        const tuner::Detector::Result r = tuner_detector.Estimate();
-        slp_tuner_t t{};
-        t.freq_mhz = r.hz > 0 ? static_cast<uint32_t>(r.hz * 1000.0f + 0.5f) : 0;
-        t.level_cdb = r.level_db > -120.0f ? static_cast<int16_t>(r.level_db * 100.0f) : SLP_METER_SILENCE;
-        const float clarity = r.clarity * 100.0f + 0.5f;
-        t.clarity = static_cast<uint8_t>(clarity < 0 ? 0 : clarity > 100 ? 100 : clarity);
-        slp_rx_send_tuner(&link_rx, &t);
-    }
-    if (now_ms - last_battery_ms >= SLP_BATTERY_PERIOD_MS) {
-        last_battery_ms = now_ms;
-        const slp_battery_t battery{static_cast<uint16_t>(status.board.battery_volts * 1000.0f + 0.5f)};
-        slp_rx_send_battery(&link_rx, &battery);
-    }
-    if (now_ms - last_meters_ms >= 33) {
-        last_meters_ms = now_ms;
-        slp_meters_t m{};
-        m.in_peak_cdb = PeakToCentiDb(in_peak.exchange(0.0f));
-        m.out_peak_cdb = PeakToCentiDb(out_peak.exchange(0.0f));
-        m.clip_count = clip_count.load(std::memory_order_relaxed);
-        slp_rx_send_meters(&link_rx, &m);
-    }
+    if (tuner_running && tuner_interval.Due(now_ms))
+        SendTunerReading();
+    if (battery_interval.Due(now_ms))
+        SendBattery(status.board.battery_volts);
+    if (meters_interval.Due(now_ms))
+        SendMeters();
 }
 }
