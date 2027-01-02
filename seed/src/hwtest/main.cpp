@@ -57,8 +57,6 @@ DSY_SDRAM_BSS static float recording[kMaxFrames * kChannels];
 
 static Capture capture;
 static SupplyGate supply_gate;
-static daisy::GPIO headphone_pin;
-static daisy::GPIO speaker_pin;
 static std::atomic<bool> watchdog_running{false};
 static std::atomic<uint32_t> load_percent{0};
 static volatile float load_sink = 0.0f;
@@ -122,7 +120,8 @@ void AudioCallback(daisy::AudioHandle::InputBuffer in, daisy::AudioHandle::Outpu
     const float sense_volts = SenseVolts();
     const bool powered = supply_gate.Update(sense_volts);
     board_io::Update(powered, 0.0f);
-    const BoardReading board{powered, sense_volts * rev2::kSupplyPerSense, !headphone_pin.Read()};
+    board_io::MuteSpeaker(true);
+    const BoardReading board{powered, sense_volts * rev2::kSupplyPerSense, board_io::HeadphonesIn()};
     capture.Process(in, out, frame_count, board);
 
     RunSyntheticLoad(start_tick);
@@ -334,10 +333,6 @@ int main() {
     seed.SetAudioSampleRate(daisy::SaiHandle::Config::SampleRate::SAI_48KHZ);
     seed.SetAudioBlockSize(kBlockSize);
 
-    // Low mutes the speaker amp for as long as the test firmware runs.
-    speaker_pin.Init(rev2::kSpeakerEnable, daisy::GPIO::Mode::OUTPUT);
-    speaker_pin.Write(false);
-    headphone_pin.Init(rev2::kHeadphoneDetect, daisy::GPIO::Mode::INPUT, daisy::GPIO::Pull::PULLUP);
     board_io::Init();
 
     // As in audio_engine.cpp: slow sampling for the 50k source, and a new reading every block.
