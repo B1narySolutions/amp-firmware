@@ -1,6 +1,6 @@
 include make/board.mk
 TARGET = hwtest
-CPP_SOURCES = src/hwtest/main.cpp src/board/board_io_$(BOARD).cpp
+CPP_SOURCES = src/hwtest/main.cpp src/hwtest/usb_port.cpp src/board/board_io_$(BOARD).cpp
 C_INCLUDES = -Isrc -I$(LIBDAISY_DIR)/Middlewares/ST/STM32_USB_Device_Library/Class/CDC/Inc
 CPP_STANDARD = -std=gnu++20
 OPT = -O2

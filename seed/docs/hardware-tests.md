@@ -135,7 +135,10 @@ host controls over USB serial. The protocol is described at the top of
 3. The firmware sends the recording back, checked with a CRC.
 
 All signal generation and analysis is in Python (`hwtest/analysis.py`), so a
-new test needs no firmware change. The test firmware uses the same clocks,
+new test needs no firmware change. To add one, write its measurement in
+`hwtest/suite.py`, its section in `hwtest/report.py` and its limits in
+`hwtest/limits.json`, then check in `hwtest/test_hwtest.py` that it measures back what
+`hwtest/simulated_device.py` simulates. The test firmware uses the same clocks,
 sample rate and block size as the main firmware. It links no models, to keep it
 small. Like the main firmware it runs under the Daisy bootloader, so the two flash in turn
 without reinstalling it. The board
