@@ -6,7 +6,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdlib>
-#include <cstring>
+#include <iterator>
 
 namespace usb_console {
 static Handlers handlers{};
@@ -21,28 +21,73 @@ static std::atomic<int32_t> volume_steps{0};
 static std::atomic<char> fx_key{0};
 static_assert(ATOMIC_INT_LOCK_FREE == 2, "USB command atomics must be lock-free");
 
+// 3 dB, 10^(3/20).
+static constexpr float kVolumeStep = 1.412538f;
+
+struct FxKey {
+    char key;
+    uint8_t fx, model;
+    int16_t knobs[fx::kMaxKnobs];
+    const char *name;
+};
+// The settings are the touchscreen's defaults (tests/test_shared_lists.py).
+// clang-format off
+static constexpr FxKey kFxKeys[] = {
+    {'G', SLP_FX_GATE, 0, {35, 20, 40, 70}, "gate"},
+    {'K', SLP_FX_COMP, 0, {45, 55, 25, 50, 50}, "compressor"},
+    {'O', SLP_FX_DRIVE, 0, {45, 60, 60}, "drive (Tube Screamer)"},
+    {'M', SLP_FX_DRIVE, 1, {75, 45, 50}, "drive (Big Muff)"},
+    {'H', SLP_FX_CHORUS, 2, {55, 70, 50}, "chorus (Ensemble)"},
+    {'D', SLP_FX_DELAY, 0, {45, 38, 60, 35}, "delay (Digital)"},
+    {'R', SLP_FX_REVERB, 0, {65, 25, 55, 35}, "reverb (Hall)"},
+    {'S', SLP_FX_REVERB, 3, {35, 5, 45, 30}, "reverb (Spring)"},
+};
+// clang-format on
+
+static const FxKey *FindFxKey(char key) {
+    const auto *found = std::find_if(std::begin(kFxKeys), std::end(kFxKeys), [key](const FxKey &k) { return k.key == key; });
+    return found != std::end(kFxKeys) ? found : nullptr;
+}
+
 // USB interrupt: record a command only. Never allocate or construct a model here.
-static void OnUsbReceive(uint8_t *data, uint32_t *byte_count) {
-    for (uint32_t i = 0; i < *byte_count; ++i) {
-        if (data[i] >= '0' && data[i] <= '5')
-            amp_command.store(data[i] - '0', std::memory_order_relaxed);
-        else if (data[i] == 'C' || data[i] == 'c')
-            cabinet_toggle_requested.store(true, std::memory_order_relaxed);
-        else if (data[i] == 'F' || data[i] == 'f')
-            speaker_reset_requested.store(true, std::memory_order_relaxed);
-        else if (data[i] == 'B')
-            bootloader_requested.store(true, std::memory_order_relaxed);
-        else if (data[i] == 'U') {
-            stm_dfu_requested.store(true, std::memory_order_relaxed);
-            bootloader_requested.store(true, std::memory_order_relaxed);
-        } else if (data[i] == '+' || data[i] == '=')
-            volume_steps.fetch_add(1, std::memory_order_relaxed);
-        else if (data[i] == '-')
-            volume_steps.fetch_sub(1, std::memory_order_relaxed);
-        else if (data[i] && strchr("DRSGKOMHdrsgkomh", data[i]))
-            fx_key.store(static_cast<char>(data[i] & ~0x20), std::memory_order_relaxed);
+static void OnKey(uint8_t key) {
+    switch (key) {
+    case '0':
+    case '1':
+    case '2':
+    case '3':
+    case '4':
+    case '5':
+        amp_command.store(key - '0', std::memory_order_relaxed);
+        break;
+    case 'C':
+    case 'c':
+        cabinet_toggle_requested.store(true, std::memory_order_relaxed);
+        break;
+    case 'F':
+    case 'f':
+        speaker_reset_requested.store(true, std::memory_order_relaxed);
+        break;
+    case 'U':
+        stm_dfu_requested.store(true, std::memory_order_relaxed);
+        [[fallthrough]];
+    case 'B':
+        bootloader_requested.store(true, std::memory_order_relaxed);
+        break;
+    case '+':
+    case '=':
+        volume_steps.fetch_add(1, std::memory_order_relaxed);
+        break;
+    case '-':
+        volume_steps.fetch_sub(1, std::memory_order_relaxed);
+        break;
+    default:
+        if (const char upper = static_cast<char>(key & ~0x20); FindFxKey(upper))
+            fx_key.store(upper, std::memory_order_relaxed);
     }
 }
+
+static void OnUsbReceive(uint8_t *data, uint32_t *byte_count) { std::for_each(data, data + *byte_count, OnKey); }
 
 // scripts/flash_boot.sh sends 'B' and 'U', so make upload works without the BOOT and RESET buttons.
 static void EnterBootloaderIfRequested() {
@@ -64,40 +109,27 @@ static void ApplyVolumeKeys() {
     if (steps == 0)
         return;
 
-    // 10^(3/20). A muted touchscreen stays muted.
     float gain = handlers.master_gain();
     for (int32_t i = 0; i < std::abs(steps); ++i)
-        gain = steps > 0 ? gain * 1.412538f : gain / 1.412538f;
+        gain = steps > 0 ? gain * kVolumeStep : gain / kVolumeStep;
+    // A muted touchscreen stays muted.
     if (gain > 0.0f)
         gain = std::clamp(gain, 0.001f, 1.0f);
     handlers.set_master_gain(gain);
     usb_log::PrintLine(">>> volume %lu%%", static_cast<unsigned long>(gain * 100.0f + 0.5f));
 }
 
-// The settings are the touchscreen's defaults (tests/test_shared_lists.py).
 static void ApplyFxKey() {
-    const char key = fx_key.exchange(0, std::memory_order_relaxed);
-    if (key == 0)
+    const FxKey *key = FindFxKey(fx_key.exchange(0, std::memory_order_relaxed));
+    if (!key)
         return;
 
-    struct Key {
-        char key;
-        uint8_t fx, model;
-        int16_t knobs[fx::kMaxKnobs];
-        const char *name;
-    };
-    static const Key kKeys[] = {
-        {'G', SLP_FX_GATE, 0, {35, 20, 40, 70}, "gate"}, {'K', SLP_FX_COMP, 0, {45, 55, 25, 50, 50}, "compressor"}, {'O', SLP_FX_DRIVE, 0, {45, 60, 60}, "drive (Tube Screamer)"}, {'M', SLP_FX_DRIVE, 1, {75, 45, 50}, "drive (Big Muff)"}, {'H', SLP_FX_CHORUS, 2, {55, 70, 50}, "chorus (Ensemble)"}, {'D', SLP_FX_DELAY, 0, {45, 38, 60, 35}, "delay (Digital)"}, {'R', SLP_FX_REVERB, 0, {65, 25, 55, 35}, "reverb (Hall)"}, {'S', SLP_FX_REVERB, 3, {35, 5, 45, 30}, "reverb (Spring)"},
-    };
-    for (const Key &k : kKeys) {
-        if (k.key != key)
-            continue;
-        const bool on = !(handlers.rig->On(k.fx) && handlers.rig->Model(k.fx) == k.model);
-        handlers.rig->SetFx(k.fx, on, k.model);
-        for (int i = 0; i < fx::kMaxKnobs; ++i)
-            handlers.rig->SetParam(static_cast<uint16_t>(k.fx << 8 | i), k.knobs[i]);
-        usb_log::PrintLine(">>> effect: %s %s", k.name, on ? "on" : "off");
-    }
+    fx::Rig &rig = *handlers.rig;
+    const bool running = rig.On(key->fx) && rig.Model(key->fx) == key->model;
+    rig.SetFx(key->fx, !running, key->model);
+    for (int i = 0; i < fx::kMaxKnobs; ++i)
+        rig.SetParam(static_cast<uint16_t>(key->fx << 8 | i), key->knobs[i]);
+    usb_log::PrintLine(">>> effect: %s %s", key->name, running ? "off" : "on");
 }
 
 void Init(daisy::DaisySeed &seed, const Handlers &h) {
@@ -108,9 +140,9 @@ void Init(daisy::DaisySeed &seed, const Handlers &h) {
 void Poll() {
     EnterBootloaderIfRequested();
 
-    const int32_t cmd = amp_command.exchange(-1, std::memory_order_relaxed);
-    if (cmd >= 0)
-        handlers.select_amp(static_cast<uint32_t>(cmd));
+    const int32_t amp = amp_command.exchange(-1, std::memory_order_relaxed);
+    if (amp >= 0)
+        handlers.select_amp(static_cast<uint32_t>(amp));
 
     // A toggle rather than a target state, because each amp load resets the
     // cabinet to that amp's default.
