@@ -6,7 +6,7 @@ from __future__ import annotations
 import re
 import time
 
-import serial
+from device import SerialPort
 
 # What src/main.cpp and src/diagnostics.cpp print.
 SWITCH = re.compile(r">>> (?:(?P<amp>.*?) (?P<result>loaded|FAILED to load)|bypass)$")
@@ -26,7 +26,7 @@ BOOT_KEY = "1"
 
 class FirmwareConsole:
     def __init__(self, port):
-        self._serial = serial.Serial(port, 115200, timeout=0.2)
+        self._serial = SerialPort(port, timeout=0.2)
         # Counted from every line read, because the firmware reports each allocation only once.
         self.callback_allocations = 0
 

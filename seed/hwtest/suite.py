@@ -72,9 +72,10 @@ class Suite:
         self.plot_data = PlotData()
         self.timing = {"max_us": 0, "overruns": 0, "callbacks": 0}
 
-    def run(self):
-        identity = self.device.identify()
-        tests = {}
+    def run(self, results):
+        """Adds each result as soon as it is measured, so a DeviceError loses none before it."""
+        identity = results["device"] = self.device.identify()
+        tests = results["tests"] = {}
 
         # First, because the rest analyze the input the loopback reaches.
         self.log("routing: which output reaches which input")
@@ -84,7 +85,8 @@ class Suite:
             self.log("  no loopback found: measuring the input alone (plug output into input for the full suite)")
 
         self.log("noise: idle, then with the CPU loaded")
-        tests["noise"], tests["noise_load"] = self.noise(in_ch)
+        tests["noise"] = self.noise(in_ch)
+        tests["noise_load"] = self.noise_under_load(in_ch, tests["noise"])
 
         if routing["loopback"]:
             self.log("tones: SNR, THD+N, dynamic range")
@@ -100,7 +102,6 @@ class Suite:
         tests["supply"], tests["headphone_detect"] = self.board_signals(routing)
         self.device.set_load(0)
         tests["timing"] = self.timing
-        return {"device": identity, "tests": tests}
 
     def capture(self, name, stimulus, load=0):
         self.device.set_load(load)
@@ -144,9 +145,12 @@ class Suite:
 
     def noise(self, in_ch):
         idle, self.plot_data.noise = self._noise_at_load(in_ch, "noise", 0)
+        return idle
+
+    def noise_under_load(self, in_ch, idle):
         loaded, self.plot_data.noise_load = self._noise_at_load(in_ch, "noise_load", LOAD_PERCENT)
         loaded["increase_a_db"] = round(loaded["noise_a_dbfs"] - idle["noise_a_dbfs"], 1)
-        return idle, loaded
+        return loaded
 
     def _noise_at_load(self, in_ch, name, load):
         recording = an.settled(self.capture(name, an.stereo(an.silence(4.0)), load), 0.5)

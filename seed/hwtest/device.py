@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import glob
 import os
 import re
+import termios
 import time
 import zlib
 from dataclasses import dataclass
@@ -21,6 +23,61 @@ PORT_PATTERNS = ("/dev/cu.usbmodem*", "/dev/ttyACM*")
 
 class DeviceError(RuntimeError):
     pass
+
+
+class ConnectionFailed(DeviceError):
+    """The serial port could not be opened, or went away while in use."""
+
+
+# pyserial's SerialException is an OSError, but it lets termios.error out of opening a port and of
+# reset_input_buffer, and a plain OSError out of in_waiting and close.
+SERIAL_ERRORS = (OSError, termios.error)
+
+
+class SerialPort:
+    """A pyserial port whose errors are all ConnectionFailed."""
+
+    def __init__(self, port, timeout):
+        self.port = port
+        try:
+            self._serial = serial.Serial(port, 115200, timeout=timeout)
+        except SERIAL_ERRORS as error:
+            raise ConnectionFailed(f"Could not open {port}: {error}") from error
+
+    def close(self):
+        # Closing a port whose board is gone can fail, and would hide the error that led here.
+        with contextlib.suppress(*SERIAL_ERRORS):
+            self._serial.close()
+
+    @property
+    def in_waiting(self):
+        with self._reporting_loss():
+            return self._serial.in_waiting
+
+    def read(self, size):
+        with self._reporting_loss():
+            return self._serial.read(size)
+
+    def readline(self):
+        with self._reporting_loss():
+            return self._serial.readline()
+
+    def write(self, data):
+        with self._reporting_loss():
+            self._serial.write(data)
+
+    def reset_input_buffer(self):
+        with self._reporting_loss():
+            self._serial.reset_input_buffer()
+
+    @contextlib.contextmanager
+    def _reporting_loss(self):
+        try:
+            yield
+        except SERIAL_ERRORS as error:
+            raise ConnectionFailed(
+                f"Lost the connection to {self.port} (cable unplugged, or the board reset): {error}"
+            ) from error
 
 
 @dataclass(frozen=True)
@@ -47,11 +104,10 @@ class Device(Protocol):
 
 
 def find_port(timeout=15.0):
-    if os.environ.get("PORT"):
-        return os.environ["PORT"]
+    patterns = (glob.escape(os.environ["PORT"]),) if os.environ.get("PORT") else PORT_PATTERNS
     deadline = time.monotonic() + timeout
     while True:
-        ports = sorted(port for pattern in PORT_PATTERNS for port in glob.glob(pattern))
+        ports = sorted(port for pattern in patterns for port in glob.glob(pattern))
         if len(ports) == 1:
             return ports[0]
         if len(ports) > 1:
@@ -72,8 +128,7 @@ def crc32_hex(data):
 class SerialDevice:
     def __init__(self, port, timeout=5.0):
         self.port = port
-        self._serial = serial.Serial(port, 115200, timeout=timeout)
-        self._serial.reset_input_buffer()
+        self._serial = SerialPort(port, timeout)
 
     def close(self):
         self._serial.close()
@@ -83,6 +138,8 @@ class SerialDevice:
             self._serial.reset_input_buffer()
             try:
                 reply = self._command("id", timeout=1.5)
+            except ConnectionFailed:
+                raise
             except DeviceError:
                 continue
             if reply.startswith("HWTEST"):

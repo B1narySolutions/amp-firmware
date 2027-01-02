@@ -48,7 +48,11 @@ The run takes about two minutes:
    `hwtest/results/<date>_<label>/`, with a `latest` link to the newest run.
 
 The board is left running the main firmware. The command exits non-zero if
-any check fails.
+any check fails, the measurements stop early, or the connection fails during the main-firmware check.
+
+If the measurements stop early, for example because the USB cable came out or the watchdog reset the
+board, the report keeps the tests already finished, says why it stopped and marks the rest as skipped.
+The main-firmware check still runs if the board's serial port comes back within 15 s.
 
 Never loop the speaker output into an input. It is bridged and
 swings about 10 Vrms.
