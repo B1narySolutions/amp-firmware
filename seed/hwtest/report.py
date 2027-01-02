@@ -30,6 +30,10 @@ def summary(results, checks):
     ]
     if meta.get("notes"):
         lines.append(f"- **Notes:** {meta['notes']}")
+    if "error" in results:
+        lines.append(f"- **Measurements stopped early:** {results['error']}")
+    if "firmware_error" in results:
+        lines.append(f"- **Main firmware check not completed:** {results['firmware_error']}")
     lines += [
         "",
         f"**{passed} passed, {failed} failed, {skipped} skipped.** Limits are in `hwtest/limits.json`.",
@@ -60,14 +64,19 @@ def noise_section(idle, loaded):
         f"- {spur['freq_hz']} Hz at {spur['level_dbfs']} dBFS ({spur['above_floor_db']} dB above the floor)"
         for spur in idle["spurs"]
     ]
+    levels = (
+        f"Idle: {idle['noise_dbfs']} dBFS unweighted, {idle['noise_a_dbfs']} dBFS A-weighted, "
+        f"DC {idle['dc_offset_fs']} FS."
+    )
+    if loaded:
+        levels += (
+            f" With the CPU at {loaded['load_percent']} %: "
+            f"{loaded['noise_a_dbfs']} dBFS A-weighted ({loaded['increase_a_db']:+} dB)."
+        )
     return [
         "## Noise",
         "",
-        (
-            f"Idle: {idle['noise_dbfs']} dBFS unweighted, {idle['noise_a_dbfs']} dBFS A-weighted, "
-            f"DC {idle['dc_offset_fs']} FS. With the CPU at {loaded['load_percent']} %: "
-            f"{loaded['noise_a_dbfs']} dBFS A-weighted ({loaded['increase_a_db']:+} dB)."
-        ),
+        levels,
         f"Strongest mains line: {idle['hum']['level_dbfs']} dBFS at {idle['hum']['freq_hz']} Hz.",
         "",
         "Spurs (idle):",
@@ -160,14 +169,14 @@ def markdown(results, checks, plots):
     if "routing" in tests:
         sections.append(routing_section(tests["routing"]))
     if "noise" in tests:
-        sections.append(noise_section(tests["noise"], tests["noise_load"]))
+        sections.append(noise_section(tests["noise"], tests.get("noise_load")))
     if "tones" in tests:
         sections.append(tones_section(tests["tones"]))
     if "sweep" in tests:
         sections.append(sweep_section(tests["sweep"]))
     if "continuity" in tests:
         sections.append(continuity_section(tests["continuity"]))
-    if "supply" in tests:
+    if "supply" in tests and "headphone_detect" in tests:
         sections.append(board_section(tests["supply"], tests["headphone_detect"]))
     if "timing" in tests:
         sections.append(timing_section(tests["timing"]))

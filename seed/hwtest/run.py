@@ -17,7 +17,7 @@ import checks
 import firmware_check
 import plots
 import report
-from device import DeviceError, SerialDevice, find_port
+from device import ConnectionFailed, DeviceError, SerialDevice, find_port
 from simulated_device import SimulatedDevice
 from suite import Suite
 
@@ -75,13 +75,21 @@ def open_device(args):
 
 
 def check_main_firmware(results):
+    """Returns False if the connection failed during the check."""
     try:
+        # Flashing would wait forever for a board that has been unplugged.
+        find_port()
         make("upload")
         print("main firmware: timing per amp, then model switches", flush=True)
         results["firmware"] = firmware_check.run(find_port())
+    except ConnectionFailed as error:
+        results["firmware_error"] = str(error)
+        print(f"Main firmware check stopped: {error}", file=sys.stderr)
+        return False
     except (subprocess.CalledProcessError, DeviceError) as error:
         results["firmware_error"] = str(error)
         print(f"Main firmware check skipped: {error}", file=sys.stderr)
+    return True
 
 
 def write_outputs(results, plot_data, out_dir):
@@ -108,7 +116,10 @@ def main():
     started = datetime.datetime.now()
     run_dir = create_run_dir(args, started)
 
-    device = open_device(args)
+    try:
+        device = open_device(args)
+    except DeviceError as error:
+        sys.exit(f"Stopped before measuring anything: {error}")
     results = {
         "meta": {
             "label": args.label,
@@ -121,7 +132,7 @@ def main():
     }
     suite = Suite(device, run_dir)
     try:
-        results.update(suite.run())
+        suite.run(results)
     except DeviceError as error:
         results["error"] = str(error)
         print(f"Stopped: {error}", file=sys.stderr)
@@ -129,8 +140,9 @@ def main():
         device.close()
     evaluated = write_outputs(results, suite.plot_data, run_dir)
 
+    connected = True
     if not (args.simulate or args.skip_firmware_check or args.no_flash):
-        check_main_firmware(results)
+        connected = check_main_firmware(results)
         evaluated = write_outputs(results, suite.plot_data, run_dir)
     link_latest(run_dir)
 
@@ -138,7 +150,7 @@ def main():
     for check in evaluated:
         print(f"  {check.status:4}  {check.name}: {report.format_value(check.value)} ({check.limit})")
     print(f"\nReport: {run_dir / 'report.md'}")
-    return 1 if checks.failures(evaluated) or "error" in results else 0
+    return 1 if checks.failures(evaluated) or "error" in results or not connected else 0
 
 
 if __name__ == "__main__":

@@ -48,7 +48,11 @@ The run takes about two minutes:
    `hwtest/results/<date>_<label>/`, with a `latest` link to the newest run.
 
 The board is left running the main firmware. The command exits non-zero if
-any check fails.
+any check fails, the measurements stop early, or the connection fails during the main-firmware check.
+
+If the measurements stop early, for example because the USB cable came out or the watchdog reset the
+board, the report keeps the tests already finished, says why it stopped and marks the rest as skipped.
+The main-firmware check still runs if the board's serial port comes back within 15 s.
 
 Never loop the speaker output into an input. It is bridged and
 swings about 10 Vrms.
@@ -126,7 +130,8 @@ The test firmware turns the Seed3 into a two-channel audio interface that the
 host controls over USB serial. The protocol is described at the top of
 `src/hwtest/main.cpp`:
 
-1. The host uploads a stimulus into SDRAM.
+1. The host uploads a stimulus into SDRAM. If it stops partway, the firmware abandons the upload
+   after 1 s of silence, so the next command, or a reboot into the bootloader, works without a reset.
 2. The firmware plays it on both outputs while recording both inputs in the
    same audio callbacks. It checks `5V_SENSE` every block, and goes silent and
    stops if +5V falls below 4.4 V. The speaker amp stays muted throughout.

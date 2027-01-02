@@ -1,21 +1,28 @@
 """Checks that the suite measures the simulated board's imperfections back, and that the serial
 links understand what the firmware sends."""
 
+import contextlib
+import io
+import json
+import os
 import pathlib
+import pty
 import tempfile
+import termios
 import unittest
 import warnings
 import zlib
 from unittest import mock
 
 import numpy as np
+import serial
 
 import analysis as an
 import checks
 import firmware_check
 import report
 import run
-from device import CallbackTiming, DeviceError, SerialDevice
+from device import CallbackTiming, ConnectionFailed, DeviceError, SerialDevice, SerialPort, find_port
 from simulated_device import HIGH_PASS_HZ, SimulatedDevice
 from suite import Suite
 
@@ -36,8 +43,10 @@ class SimulatedRun:
 
     def run(self):
         meta = {"label": "sim", "notes": "", "started": "now", "git": "test", "port": "simulated"}
-        results = {"meta": meta, **self.suite.run()}
+        results = {"meta": meta}
+        self.suite.run(results)
         self.checks = run.write_outputs(results, self.suite.plot_data, self.out_dir)
+        self.results = results
         self.tests = results["tests"]
         return self
 
@@ -98,6 +107,17 @@ class LoopbackTest(unittest.TestCase):
         self.assertGreater((self.run_.out_dir / "report.md").stat().st_size, 1000)
         self.assertEqual(len(list(self.run_.out_dir.glob("*.png"))), 4)
 
+    def test_stopping_after_any_test(self):
+        for count in range(len(self.tests)):
+            with self.subTest(completed=count):
+                partial = {**self.run_.results, "tests": dict(list(self.tests.items())[:count])}
+                evaluated = checks.evaluate(partial)
+                for check in evaluated:
+                    if check.path.startswith("tests."):
+                        measured = check.path.split(".")[1] in partial["tests"]
+                        self.assertEqual(check.status, checks.PASS if measured else checks.SKIP, check.name)
+                self.assertIn("# Hardware test: sim", report.markdown(partial, evaluated, []))
+
 
 class OtherCablesTest(unittest.TestCase):
     def test_headphone_loops(self):
@@ -139,6 +159,48 @@ class FaultTest(unittest.TestCase):
             SimulatedRun(type(self), powered=False).run()
 
 
+class UnpluggedPort:
+    """Fails like pyserial's POSIX port does once the device is gone."""
+
+    def read(self, size):
+        raise serial.SerialException("read failed: [Errno 6] Device not configured")
+
+    def readline(self):
+        return self.read(1)
+
+    def write(self, data):
+        raise serial.SerialException("write failed: [Errno 6] Device not configured")
+
+    @property
+    def in_waiting(self):
+        raise OSError(6, "Device not configured")
+
+    def reset_input_buffer(self):
+        raise termios.error(6, "Device not configured")
+
+    def close(self):
+        raise OSError(6, "Device not configured")
+
+
+class UnpluggedAfter:
+    """Passes everything to another fake port until that many `cue` writes, then is unplugged."""
+
+    def __init__(self, port, cue, count):
+        self._port = port
+        self._cue = cue
+        self._left = count
+
+    def write(self, data):
+        if data.startswith(self._cue):
+            if self._left == 0:
+                self._port = UnpluggedPort()
+            self._left -= 1
+        self._port.write(data)
+
+    def __getattr__(self, name):
+        return getattr(self._port, name)
+
+
 class FakeTestFirmware:
     """A serial port whose other end answers like src/hwtest/main.cpp and hears what it plays."""
 
@@ -164,6 +226,8 @@ class FakeTestFirmware:
             self._send_recording("audio", self.stimulus)
         elif word == "sense":
             self._send_recording("sense", np.tile(np.float32([5.0, 1.0]), int(argument[0])).tobytes())
+        elif word == "load" and int(argument[0]) <= 100:
+            self.output += f"OK load {argument[0]}\n".encode()
         else:
             self.output += f"ERR unknown command: {word}\n".encode()
 
@@ -185,6 +249,9 @@ class FakeTestFirmware:
 
     def reset_input_buffer(self):
         self.output = b""
+
+    def close(self):
+        pass
 
 
 class SerialDeviceTest(unittest.TestCase):
@@ -216,7 +283,62 @@ class SerialDeviceTest(unittest.TestCase):
 
     def test_error_reply(self):
         with self.assertRaisesRegex(DeviceError, "ERR unknown command"):
-            self.connect().set_load(80)
+            self.connect().set_load(101)
+
+
+    def test_identify_stops_when_the_connection_is_lost(self):
+        port = UnpluggedPort()
+        # macOS can flush a dead port without an error.
+        port.reset_input_buffer = lambda: None
+        with mock.patch("device.serial.Serial", return_value=port), self.assertRaisesRegex(DeviceError, "Lost the"):
+            SerialDevice("fake").identify()
+
+
+class SerialPortTest(unittest.TestCase):
+    def test_every_operation_reports_a_lost_connection(self):
+        with mock.patch("device.serial.Serial", return_value=UnpluggedPort()):
+            port = SerialPort("fake", timeout=0.1)
+        for name, operation in (
+            ("read", lambda: port.read(4)),
+            ("readline", port.readline),
+            ("write", lambda: port.write(b"id")),
+            ("in_waiting", lambda: port.in_waiting),
+            ("reset_input_buffer", port.reset_input_buffer),
+        ):
+            with self.subTest(name), self.assertRaisesRegex(ConnectionFailed, "Lost the connection to fake"):
+                operation()
+
+    def test_closing_an_unplugged_port_keeps_the_first_error(self):
+        with mock.patch("device.serial.Serial", return_value=UnpluggedPort()):
+            port = SerialPort("fake", timeout=0.1)
+        with self.assertRaisesRegex(DeviceError, "read failed"):
+            try:
+                port.read(1)
+            finally:
+                port.close()
+
+    def test_open_errors(self):
+        for error in (serial.SerialException(2, "No such file"), termios.error(6, "Device not configured")):
+            with self.subTest(error=error), mock.patch("device.serial.Serial", side_effect=error):
+                with self.assertRaisesRegex(ConnectionFailed, "Could not open fake"):
+                    SerialPort("fake", timeout=0.1)
+
+    def test_chosen_port_must_exist(self):
+        with tempfile.NamedTemporaryFile() as port, mock.patch.dict(os.environ, PORT=port.name):
+            self.assertEqual(find_port(timeout=0), port.name)
+        with mock.patch.dict(os.environ, PORT=port.name), self.assertRaisesRegex(DeviceError, "No USB serial port"):
+            find_port(timeout=0)
+
+    def test_real_pyserial_port_hangs_up(self):
+        board, terminal = pty.openpty()
+        port = SerialPort(os.ttyname(terminal), timeout=0.1)
+        self.addCleanup(port.close)
+        os.close(terminal)
+        os.close(board)
+        with self.assertRaises(ConnectionFailed):
+            port.readline()
+        with self.assertRaises(ConnectionFailed):
+            port.write(b"id")
 
 
 KEY_REPLIES = {
@@ -244,6 +366,9 @@ class FakeMainFirmware:
             self.lines += [reply, self.status(900, 0), self.status(700, 0), self.status(710, 1)]
             self.lines.append("ERROR: 2 allocations in the audio callback")
 
+    def close(self):
+        pass
+
     def readline(self):
         return f"{self.lines.pop(0)}\r\n".encode() if self.lines else b""
 
@@ -259,7 +384,7 @@ class FirmwareCheckTest(unittest.TestCase):
     SECONDS = 0.1
 
     def setUp(self):
-        with mock.patch("firmware_check.serial.Serial", return_value=FakeMainFirmware()):
+        with mock.patch("device.serial.Serial", return_value=FakeMainFirmware()):
             self.console = firmware_check.FirmwareConsole("fake")
 
     def test_amp(self):
@@ -318,6 +443,73 @@ class FirmwareCheckTest(unittest.TestCase):
         section = report.firmware_section(firmware)
         self.assertIn("| Fender Twin | 650 | 710 | 290 | 1 |", section)
         self.assertIn("| 3 | none | none | none | none |", section)
+
+
+class LostConnectionTest(unittest.TestCase):
+    """Runs run.py's main() on fake ports, as make hwtest does."""
+
+    def run_main(self, *ports, args=()):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        out = pathlib.Path(directory.name)
+        self.stderr = io.StringIO()
+        with contextlib.ExitStack() as stack:
+            for patch in (
+                mock.patch("sys.argv", ["run.py", "--label", "lost", "--out", str(out), *args]),
+                mock.patch("run.make"),
+                mock.patch("run.find_port", return_value="fake"),
+                mock.patch("serial.Serial", side_effect=ports),
+                mock.patch.object(firmware_check.FirmwareConsole, "read_for", return_value=[]),
+                contextlib.redirect_stdout(io.StringIO()),
+                contextlib.redirect_stderr(self.stderr),
+            ):
+                stack.enter_context(patch)
+            status = run.main()
+        self.results = json.loads((out / "latest" / "results.json").read_text())
+        self.report = (out / "latest" / "report.md").read_text()
+        self.statuses = {check["name"]: check["status"] for check in self.results["checks"]}
+        return status
+
+    def test_during_measurements(self):
+        # Two recordings for the routing and one for the idle noise.
+        port = UnpluggedAfter(FakeTestFirmware(), b"run", 3)
+        self.assertEqual(self.run_main(port, args=["--no-flash"]), 1)
+
+        self.assertEqual(list(self.results["tests"]), ["routing", "noise"])
+        self.assertIn("Lost the connection to fake", self.results["error"])
+        self.assertIn(f"Stopped: {self.results['error']}", self.stderr.getvalue())
+        self.assertIn(f"**Measurements stopped early:** {self.results['error']}", self.report)
+        self.assertIn("## Noise", self.report)
+        self.assertIn("![noise_spectrum.png]", self.report)
+        self.assertEqual(self.statuses["Loopback cable found"], checks.PASS)
+        self.assertEqual(self.statuses["Noise increase under CPU load"], checks.SKIP)
+        self.assertEqual(self.statuses["No overruns in the test firmware"], checks.SKIP)
+
+    def test_during_main_firmware_check(self):
+        test_firmware = FakeTestFirmware()
+        main_firmware = UnpluggedAfter(FakeMainFirmware(), b"2", 0)
+        # Without this, the fake board's overruns would fail the run by themselves.
+        with mock.patch("run.checks.failures", return_value=[]):
+            self.assertEqual(self.run_main(test_firmware, main_firmware), 1)
+
+        self.assertIn("timing", self.results["tests"])
+        self.assertNotIn("error", self.results)
+        self.assertIn("Lost the connection to fake", self.results["firmware_error"])
+        self.assertIn(f"Main firmware check stopped: {self.results['firmware_error']}", self.stderr.getvalue())
+        self.assertIn(f"**Main firmware check not completed:** {self.results['firmware_error']}", self.report)
+        self.assertEqual(self.statuses["Main firmware: every amp loads"], checks.SKIP)
+
+    def test_does_not_flash_a_board_that_stays_unplugged(self):
+        results = {}
+        with mock.patch("run.find_port", side_effect=DeviceError("No USB serial port found")):
+            with mock.patch("run.make") as make, contextlib.redirect_stderr(io.StringIO()):
+                run.check_main_firmware(results)
+        make.assert_not_called()
+        self.assertEqual(results["firmware_error"], "No USB serial port found")
+
+    def test_port_gone_before_measuring(self):
+        with self.assertRaisesRegex(SystemExit, "Could not open fake"):
+            self.run_main(serial.SerialException(2, "No such file"), args=["--no-flash"])
 
 
 if __name__ == "__main__":
